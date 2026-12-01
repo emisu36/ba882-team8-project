@@ -1,0 +1,12 @@
+langchain==1.5.2
+langgraph==1.2.24
+langchain-google-genai
+google-genai
+google-cloud-bigquery
+db-dtypes
+pandas
+tabulate
+requests
+google-auth
+pydantic
+streamlit
