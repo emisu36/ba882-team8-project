@@ -20,7 +20,7 @@ from datetime import timedelta
 import pendulum
 import requests
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
-from airflow.sdk import BaseHook, dag, task
+from airflow.sdk import Asset, BaseHook, dag, task
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
 from google.cloud import bigquery
@@ -81,7 +81,7 @@ def ml_predict():
         print("production model:", rows[0].model_version_id, rows[0].artifact_path)
         return {"model_version_id": rows[0].model_version_id, "artifact": rows[0].artifact_path}
 
-    @task
+    @task(outlets=[Asset("model_predictions")])
     def score_and_log(prod: dict, **ctx):
         resp = requests.post(ML_TRAIN_URL, timeout=300,
                              headers={"Authorization": f"Bearer {_id_token(ML_TRAIN_URL)}"},
