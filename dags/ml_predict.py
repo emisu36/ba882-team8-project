@@ -63,7 +63,7 @@ def bq():
 
 @dag(dag_id="ml_predict",
      schedule="20 12,18 * * *",   # 20 min after each snapshot (dbt done ~:13; inside wake window), once dbt has rebuilt the tables
-     start_date=pendulum.datetime(2026, 12, 1, tz="America/New_York"),
+     start_date=pendulum.datetime(2026, 11, 1, tz="America/New_York"),
      catchup=False, max_active_runs=1,
      default_args={"retries": 2, "retry_delay": timedelta(minutes=5)},
      tags=["mlops", "inference", "phase2"])
