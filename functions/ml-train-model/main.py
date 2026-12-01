@@ -9,6 +9,9 @@
 #   predict ("mode": "predict"): load a saved model.pkl and score every row of a dbt table
 #           (ai_datasets.ml_scoring_set = upcoming games, latest snapshot). Returns the rows;
 #           the Airflow DAG writes them to mlops.predictions.
+#   walk_forward ("mode": "walk_forward"): honest backtest. For each week, fit on games BEFORE
+#           that week only and predict that week's games. Returns one row per game (written to
+#           mlops.backtest_predictions by scripts/run_backtest.py).
 
 import io
 import os
@@ -179,6 +182,60 @@ def predict(b):
     return {"n": int(len(out)), "predictions": out.to_dict("records")}, 200
 
 
+def fit_model(algorithm, hp, fs, train, label):
+    """Fit one config on time-sorted training rows; C picked by time-series CV if C = "auto"."""
+    cols = fs["num"] + fs["cat"]
+    model = build_model(algorithm, hp, fs["num"], fs["cat"])
+    if algorithm == "logistic_regression" and hp.get("C", "auto") == "auto":
+        search = GridSearchCV(model, {"clf__C": C_GRID}, scoring="neg_log_loss",
+                              cv=TimeSeriesSplit(n_splits=4))
+        search.fit(train[cols], train[label])
+        return search.best_estimator_, float(search.best_params_["clf__C"])
+    model.fit(train[cols], train[label])
+    return model, None
+
+
+def walk_forward(b):
+    """Weekly walk-forward backtest: train on all games before week W, predict week W."""
+    prob = PROBLEMS[b.get("problem", "game_outcome")]
+    fs = FEATURE_SETS[b.get("feature_set", "book_only")]
+    algorithm = b.get("algorithm", "logistic_regression")
+    hp = b.get("hyperparameters", {"C": "auto"})
+    min_train = int(b.get("min_train", 100))
+    label, time_col, cols = prob["label"], prob["time_col"], fs["num"] + fs["cat"]
+
+    bq = bigquery.Client(project=b["gcp_project"])
+    df = cast_types(bq.query(f"SELECT * FROM `{b['gcp_project']}.{prob['table']}`").to_dataframe())
+    t = pd.to_datetime(df[time_col])
+    df["_week"] = (t - pd.to_timedelta(t.dt.weekday, unit="D")).dt.normalize()   # Monday
+
+    rows, weeks = [], []
+    for w in sorted(df["_week"].unique()):
+        train = df[df["_week"] < w].sort_values(time_col)
+        test = df[df["_week"] == w]
+        if len(train) < min_train or train[label].nunique() < 2 or test.empty:
+            continue
+        model, c = fit_model(algorithm, hp, fs, train, label)
+        p = model.predict_proba(test[cols])[:, 1]
+        y = test[label].to_numpy()
+        weeks.append({"week_start": str(pd.Timestamp(w).date()), "n_train": int(len(train)),
+                      "n_test": int(len(test)), "chosen_C": c,
+                      "brier_model": round(brier(y, p), 4),
+                      "brier_book": round(brier(y, test["book_mid"]), 4),
+                      "brier_poly": round(brier(y, test["poly_mid"]), 4)})
+        part = pd.DataFrame({
+            "league": test["league"], "game_date": test[time_col].astype(str),
+            "matchup_code": test["matchup_code"], "team_code": test["team_code"],
+            "snapshot_hour": iso(test["snapshot_hour"]), "commence_ts": iso(test["commence_ts"]),
+            "book_mid": test["book_mid"].round(4), "poly_mid": test["poly_mid"].round(4),
+            "p_model": np.round(p, 4), "team_won": test[label].astype(int),
+            "week_start": str(pd.Timestamp(w).date()),
+            "train_end": str(pd.to_datetime(train[time_col]).max().date()),
+            "n_train": int(len(train)), "chosen_C": c})
+        rows.extend(part.to_dict("records"))
+    return {"n": len(rows), "weeks": weeks, "rows": rows}, 200
+
+
 @functions_framework.http
 def task(request):
     """
@@ -192,6 +249,10 @@ def task(request):
     b = request.get_json(silent=True) or {}
     if b.get("mode") == "predict":
         return predict(b)
+    if b.get("mode") == "walk_forward":
+        if not b.get("gcp_project"):
+            return {"error": "walk_forward needs gcp_project"}, 400
+        return walk_forward(b)
     need = ["run_id", "model_id", "dataset_id", "gcp_project", "problem", "feature_set"]
     if not all(b.get(k) for k in need):
         return {"error": f"missing one of {need}"}, 400
