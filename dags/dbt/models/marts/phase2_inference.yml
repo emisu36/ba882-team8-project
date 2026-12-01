@@ -1,0 +1,26 @@
+version: 2
+
+sources:
+  - name: mlops
+    description: "MLOps tables written by the Airflow ML DAGs (not dbt)."
+    schema: mlops
+    tables:
+      - name: predictions
+        description: "Append-only log from the ml_predict DAG: one row per upcoming game per snapshot."
+
+models:
+  - name: ml_scoring_set
+    description: "Upcoming games (home side, newest snapshot) for the ml_predict DAG to score."
+  - name: fct_model_predictions
+    description: "Final pre-game model prediction per game, with book/Polymarket prices and result."
+    tests:
+      - unique:
+          column_name: "concat(league, '|', cast(game_date as string), '|', matchup_code)"
+  - name: rpt_model_monitoring
+    description: "Weekly + cumulative Brier and log loss: our model vs sportsbooks vs Polymarket."
+    columns:
+      - name: forecaster
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['Our model', 'Sportsbooks', 'Polymarket']

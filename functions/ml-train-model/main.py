@@ -3,6 +3,12 @@
 #   Option A: is each venue (and our model) well calibrated? (reliability bins + ECE on the test set)
 # No feature engineering here (team rule): only feature selection, fitted preprocessing
 # (impute / scale / one-hot, fit on TRAIN only), a time-based split, and evaluation.
+#
+# Two modes (same function, same deploy):
+#   train   (default): fit + evaluate one config, save model.pkl to GCS, return metrics
+#   predict ("mode": "predict"): load a saved model.pkl and score every row of a dbt table
+#           (ai_datasets.ml_scoring_set = upcoming games, latest snapshot). Returns the rows;
+#           the Airflow DAG writes them to mlops.predictions.
 
 import io
 import os
@@ -12,6 +18,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from google.cloud import bigquery, storage
+from sklearn.base import clone
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.impute import SimpleImputer
@@ -132,15 +139,59 @@ def build_model(algorithm, hp, num, cat):
     return Pipeline([("pre", pre), ("clf", clf)])
 
 
+def cast_types(df):
+    """Type casts only, not features: booleans -> 0/1, BigQuery NUMERIC (Decimal) -> float."""
+    for c in df.columns:
+        if df[c].dtype == bool or str(df[c].dtype) == "boolean":
+            df[c] = df[c].astype("float")
+        elif df[c].dtype == object:
+            conv = pd.to_numeric(df[c], errors="coerce")
+            if conv.notna().sum() == df[c].notna().sum():
+                df[c] = conv.astype(float)
+    return df
+
+
+def iso(col):
+    return pd.to_datetime(col, utc=True).dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def predict(b):
+    """Batch inference: score every row of the scoring table with a saved model."""
+    if not b.get("artifact") or not b.get("gcp_project"):
+        return {"error": "predict needs artifact (gs://...) and gcp_project"}, 400
+    bucket, path = b["artifact"].replace("gs://", "").split("/", 1)
+    art = joblib.load(io.BytesIO(storage.Client().bucket(bucket).blob(path).download_as_bytes()))
+
+    table = b.get("table", "ai_datasets.ml_scoring_set")
+    bq = bigquery.Client(project=b["gcp_project"])
+    df = cast_types(bq.query(f"SELECT * FROM `{b['gcp_project']}.{table}`").to_dataframe())
+    if df.empty:
+        return {"n": 0, "predictions": []}, 200
+
+    p = art["model"].predict_proba(df[art["features"]])[:, 1]
+    out = pd.DataFrame({
+        "league": df["league"], "game_date": df["game_date"].astype(str),
+        "matchup_code": df["matchup_code"], "team_code": df["team_code"],
+        "snapshot_hour": iso(df["snapshot_hour"]), "commence_ts": iso(df["commence_ts"]),
+        "book_mid": df["book_mid"].round(4), "poly_mid": df["poly_mid"].round(4),
+        "p_model": np.round(p, 4),
+    })
+    return {"n": int(len(out)), "predictions": out.to_dict("records")}, 200
+
+
 @functions_framework.http
 def task(request):
     """
-    JSON body: run_id, model_id, dataset_id, gcp_project, problem, feature_set,
+    Predict mode JSON body: mode="predict", artifact (gs://.../model.pkl), gcp_project,
+                            table (default ai_datasets.ml_scoring_set)
+    Train mode JSON body: run_id, model_id, dataset_id, gcp_project, problem, feature_set,
                algorithm, hyperparameters, test_days (default 14),
                train_end (optional YYYY-MM-DD: train on games up to this date and test on the
                           following test_days, for walk-forward backtests)
     """
     b = request.get_json(silent=True) or {}
+    if b.get("mode") == "predict":
+        return predict(b)
     need = ["run_id", "model_id", "dataset_id", "gcp_project", "problem", "feature_set"]
     if not all(b.get(k) for k in need):
         return {"error": f"missing one of {need}"}, 400
@@ -157,13 +208,7 @@ def task(request):
     df = bq.query(f"SELECT * FROM `{b['gcp_project']}.{prob['table']}`").to_dataframe()
     if df.empty:
         return {"error": f"{prob['table']} is empty"}, 400
-    for c in df.columns:                      # type casts only, not features
-        if df[c].dtype == bool or str(df[c].dtype) == "boolean":
-            df[c] = df[c].astype("float")         # booleans -> 0/1
-        elif df[c].dtype == object:               # BigQuery NUMERIC arrives as Decimal objects
-            conv = pd.to_numeric(df[c], errors="coerce")
-            if conv.notna().sum() == df[c].notna().sum():
-                df[c] = conv.astype(float)
+    df = cast_types(df)
 
     # ---- time-based split: newest test_days are the test set ----
     t = pd.to_datetime(df[time_col])
@@ -234,9 +279,21 @@ def task(request):
         coefs = model.named_steps["clf"].coef_[0]
         metrics["coefficients"] = {n: round(float(c), 4) for n, c in zip(names, coefs)}
 
+    # ---- final model for production ----
+    # Metrics above come from the held-out test set. The saved file is refit on ALL finished
+    # games with the same settings (same chosen C), so predictions use the newest data.
+    # Backtests (train_end set) keep the train-only model.
+    if b.get("train_end"):
+        final, metrics["artifact_fit_on"] = model, "train_only"
+        metrics["n_fit"] = int(len(train))
+    else:
+        full = df.sort_values(time_col)
+        final = clone(model).fit(full[cols], full[label])
+        metrics["artifact_fit_on"], metrics["n_fit"] = "all_games", int(len(full))
+
     # ---- save artifact ----
     buf = io.BytesIO()
-    joblib.dump({"model": model, "features": cols, "problem": b["problem"]}, buf)
+    joblib.dump({"model": final, "features": cols, "problem": b["problem"]}, buf)
     buf.seek(0)
     path = (f"models/model_id={b['model_id']}/dataset_id={b['dataset_id']}/"
             f"run_id={b['run_id']}/model.pkl")
