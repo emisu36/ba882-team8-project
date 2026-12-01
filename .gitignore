@@ -31,3 +31,8 @@ include/dbt/target/
 include/dbt/logs/
 include/dbt/dbt_packages/
 .venv-dbt
+
+# dbt build output
+dags/dbt/target/
+dags/dbt/logs/
+dags/dbt/.user.yml
