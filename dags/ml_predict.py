@@ -20,7 +20,9 @@ from datetime import timedelta
 import pendulum
 import requests
 from airflow.providers.google.cloud.hooks.bigquery import BigQueryHook
-from airflow.sdk import dag, task
+from airflow.sdk import BaseHook, dag, task
+from google.auth.transport.requests import Request
+from google.oauth2 import service_account
 from google.cloud import bigquery
 
 PROJECT = os.environ.get("GCP_PROJECT", "")
@@ -44,12 +46,23 @@ LOG_SCHEMA = [
 ]
 
 
+def _id_token(url):
+    """Signed ID token from the Airflow GCP connection; the function only allows our service account."""
+    import json
+    extra = BaseHook.get_connection("google_cloud_default").extra_dejson
+    info = extra.get("keyfile_dict") or extra.get("extra__google_cloud_platform__keyfile_dict")
+    info = json.loads(info) if isinstance(info, str) else info
+    creds = service_account.IDTokenCredentials.from_service_account_info(info, target_audience=url)
+    creds.refresh(Request())
+    return creds.token
+
+
 def bq():
     return BigQueryHook(use_legacy_sql=False).get_client(project_id=PROJECT)
 
 
 @dag(dag_id="ml_predict",
-     schedule="30 12,18 * * *",   # 30 min after each snapshot, once dbt has rebuilt the tables
+     schedule="20 12,18 * * *",   # 20 min after each snapshot (dbt done ~:13; inside wake window), once dbt has rebuilt the tables
      start_date=pendulum.datetime(2026, 12, 1, tz="America/New_York"),
      catchup=False, max_active_runs=1,
      default_args={"retries": 2, "retry_delay": timedelta(minutes=5)},
@@ -70,7 +83,9 @@ def ml_predict():
 
     @task
     def score_and_log(prod: dict, **ctx):
-        resp = requests.post(ML_TRAIN_URL, timeout=300, json={
+        resp = requests.post(ML_TRAIN_URL, timeout=300,
+                             headers={"Authorization": f"Bearer {_id_token(ML_TRAIN_URL)}"},
+                             json={
             "mode": "predict", "gcp_project": PROJECT,
             "artifact": prod["artifact"], "table": SCORING_TABLE})
         if resp.status_code != 200:
