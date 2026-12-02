@@ -77,7 +77,7 @@ def bq():
      schedule=[Asset("model_predictions")],        # runs right after each ml_predict
      start_date=pendulum.datetime(2026, 11, 1, tz="America/New_York"),
      catchup=False, max_active_runs=1,
-     default_args={"retries": 1, "retry_delay": timedelta(minutes=2)},
+     default_args={"retries": 2, "retry_delay": timedelta(minutes=2)},
      tags=["llmops", "phase3"])
 def daily_briefing():
 
