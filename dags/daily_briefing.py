@@ -50,9 +50,12 @@ gaps as (
 ),
 perf as (
   select string_agg(format('%s: Brier %.3f over %d finished games', forecaster, cum_brier, cum_games), '; ') as txt
-  from `{PROJECT}.mart.rpt_model_monitoring`
-  where true
-  qualify row_number() over (partition by forecaster order by week_start desc) = 1
+  from (
+    select forecaster, cum_brier, cum_games
+    from `{PROJECT}.mart.rpt_model_monitoring`
+    where true
+    qualify row_number() over (partition by forecaster order by week_start desc) = 1
+  )
 ),
 facts as (
   select picks.n, picks.mv,
@@ -103,6 +106,9 @@ def daily_briefing():
         row = list(client.query(f"""select briefing, llm_status from `{TABLE}`
                                    order by generated_at desc limit 1""").result())[0]
         if row.llm_status:
+            # drop the failed row so the retry regenerates instead of skipping
+            client.query(f"delete from `{TABLE}` where snapshot_hour = @snap",
+                         job_config=bigquery.QueryJobConfig(query_parameters=p)).result()
             raise RuntimeError(f"Gemini error: {row.llm_status}")
         print(row.briefing)
 
