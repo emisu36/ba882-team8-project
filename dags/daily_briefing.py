@@ -67,7 +67,7 @@ facts as (
 )
 select @snap, current_timestamp(), mv, n, facts, ml_generate_text_llm_result, ml_generate_text_status
 from ML.GENERATE_TEXT(MODEL `{LLM}`,
-  (select n, mv, facts, concat(@prompt, '\\n\\nFACTS:\\n', facts) as prompt from facts),
+  (select f.n, f.mv, f.facts, concat(@prompt, '\\n\\nFACTS:\\n', f.facts) as prompt from facts as f),
   STRUCT(800 as max_output_tokens, true as flatten_json_output))
 """
 
