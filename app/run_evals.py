@@ -56,13 +56,23 @@ def reference_for(q: dict, bq: bigquery.Client) -> str:
 
 
 def ask_agent(agent, question: str):
-    """Return (answer, tool names in call order, SQL the agent ran)."""
-    out = agent.invoke({"messages": [{"role": "user", "content": question}]},
-                       config={"recursion_limit": 20})
-    calls = [tc for m in out["messages"] for tc in (getattr(m, "tool_calls", None) or [])
+    """Return (answer, tool names in call order, SQL the agent ran).
+
+    The agent failing is a result, not a reason to stop the run: the answer becomes "ERROR: ...".
+    The run is streamed so the last state is kept. When the agent stops at the step limit (the
+    same 20 steps ask.py uses) we still see which tools it called and what SQL it tried."""
+    state = {}
+    try:
+        for state in agent.stream({"messages": [{"role": "user", "content": question}]},
+                                  config={"recursion_limit": 20}, stream_mode="values"):
+            pass
+        answer = state["structured_response"].answer
+    except Exception as e:
+        answer = f"ERROR: {e}"
+    calls = [tc for m in state.get("messages", []) for tc in (getattr(m, "tool_calls", None) or [])
              if tc["name"] in AGENT_TOOLS]   # skips the structured-output call, which is not a tool
     sql = [tc["args"].get("query", "") for tc in calls if tc["name"] == "run_sql"]
-    return out["structured_response"].answer, [tc["name"] for tc in calls], sql
+    return answer, [tc["name"] for tc in calls], sql
 
 
 def mean(scores) -> str:
@@ -83,10 +93,7 @@ def main():
     qs = [q for q in json.load(open("evals/questions.json")) if args.only in (None, q["type"])]
     rows = []
     for q in qs:
-        try:
-            ans, tools, sql = ask_agent(agent, q["question"])
-        except Exception as e:   # the agent failing is a result, not a reason to stop the run
-            ans, tools, sql = f"ERROR: {e}", [], []
+        ans, tools, sql = ask_agent(agent, q["question"])
         try:
             ref = reference_for(q, bq)
             # .text, not .content: Gemini 3 models return content as a list of blocks
