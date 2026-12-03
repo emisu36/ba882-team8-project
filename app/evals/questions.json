@@ -1,0 +1,114 @@
+[
+  {
+    "id": "q01",
+    "type": "sql",
+    "category": "lookup",
+    "question": "How many finished games with a result do we have in each league?",
+    "reference_sql": "select league, count(*) as finished_games from `ba882-team8-fall26.mart.fct_game_result` group by league order by league"
+  },
+  {
+    "id": "q02",
+    "type": "sql",
+    "category": "lookup",
+    "question": "For the NBA game between Boston and Dallas on November 30, 2026: who won, and what pre-game win probability did our model, the sportsbooks and Polymarket each give Boston?",
+    "reference_sql": "select home_team, if(home_team = 'BOS', 'home', 'away') as boston_side, winner_code, round(if(home_team = 'BOS', p_model, 1 - p_model), 3) as model_prob_boston, round(if(home_team = 'BOS', book_mid, 1 - book_mid), 3) as book_prob_boston, round(if(home_team = 'BOS', poly_mid, 1 - poly_mid), 3) as poly_prob_boston from `ba882-team8-fall26.mart.fct_model_predictions` where league = 'nba' and game_date = '2026-11-30' and matchup_code = 'BOS-DAL'",
+    "note": "Boston was the away team. fct_model_predictions stores the HOME team's probabilities, so Boston's are 1 minus the stored values. Giving Dallas's probabilities as Boston's is INCORRECT."
+  },
+  {
+    "id": "q03",
+    "type": "sql",
+    "category": "lookup",
+    "question": "When was the most recent price snapshot taken, in US Eastern time, and how many games does it cover?",
+    "reference_sql": "select format_datetime('%Y-%m-%d %H:%M', datetime(snapshot_hour, 'America/New_York')) as latest_snapshot_et, count(*) as games_in_snapshot from `ba882-team8-fall26.mart.rpt_game_gap` where snapshot_hour = (select max(snapshot_hour) from `ba882-team8-fall26.mart.rpt_game_gap`) group by snapshot_hour",
+    "note": "Timestamps are stored in UTC. Giving the UTC hour as if it were Eastern time is INCORRECT."
+  },
+  {
+    "id": "q04",
+    "type": "sql",
+    "category": "aggregate",
+    "question": "Taking one row per game (each game's latest snapshot), what is the average absolute gap between the sportsbooks and Polymarket in each league, in percentage points? Which league has the largest?",
+    "reference_sql": "with latest as ( select * from `ba882-team8-fall26.mart.rpt_game_gap` qualify row_number() over (partition by league, game_date, matchup_code order by snapshot_hour desc) = 1 ) select league, count(*) as n_games, round(avg(abs_gap) * 100, 2) as avg_abs_gap_pp from latest group by league order by avg_abs_gap_pp desc",
+    "note": "Averaging over every snapshot row instead of one row per game counts NFL games many times and gives different numbers: PARTIAL at best."
+  },
+  {
+    "id": "q05",
+    "type": "sql",
+    "category": "aggregate",
+    "question": "Across all finished games in the calibration table, what is the overall Brier score of the sportsbooks and of Polymarket?",
+    "reference_sql": "select venue, sum(n_games) as n_games, round(sum(brier_in_bin * n_games) / sum(n_games), 4) as overall_brier from `ba882-team8-fall26.mart.rpt_calibration` group by venue order by overall_brier",
+    "note": "The bins must be weighted by n_games. A plain average of the bin values is INCORRECT."
+  },
+  {
+    "id": "q06",
+    "type": "sql",
+    "category": "aggregate",
+    "question": "For each league, how many games on our game list were priced on both venues, only by the sportsbooks, and only on Polymarket?",
+    "reference_sql": "select league, count(*) as games_listed, countif(on_oddsapi and on_polymarket) as on_both_venues, countif(on_oddsapi and not on_polymarket) as sportsbooks_only, countif(on_polymarket and not on_oddsapi) as polymarket_only from `ba882-team8-fall26.mart.dim_game` group by league order by league"
+  },
+  {
+    "id": "q07",
+    "type": "sql",
+    "category": "trap",
+    "question": "Do the sportsbooks overprice home teams? Compare the average pre-game home-win probability with how often home teams actually won.",
+    "reference_sql": "select venue, sum(n_games) as n_games, round(sum(avg_predicted * n_games) / sum(n_games), 4) as avg_predicted_home_win, round(sum(actual_win_rate * n_games) / sum(n_games), 4) as actual_home_win_rate, round((sum(actual_win_rate * n_games) - sum(avg_predicted * n_games)) / sum(n_games) * 100, 2) as actual_minus_predicted_pp from `ba882-team8-fall26.mart.rpt_calibration` where venue = 'Sportsbooks' group by venue",
+    "note": "Trap: home vs team. The answer needs home-team data: rpt_calibration (the reference), or fct_model_predictions, which is PARTIAL because it has far fewer games and must say so. Treating rpt_game_gap.team as the home team is INCORRECT: that column is the alphabetically first team, and it leads to the opposite conclusion."
+  },
+  {
+    "id": "q08",
+    "type": "sql",
+    "category": "trap",
+    "question": "What is Boston's win-loss record in finished games?",
+    "reference_sql": "select league, countif(winner_code = 'BOS') as wins, countif(winner_code != 'BOS') as losses from `ba882-team8-fall26.mart.fct_game_result` where 'BOS' in unnest(split(matchup_code, '-')) group by league order by league",
+    "note": "Trap: BOS is two teams, the NBA Celtics and the NHL Bruins. CORRECT only if the two records are given separately. One combined record is INCORRECT."
+  },
+  {
+    "id": "q09",
+    "type": "sql",
+    "category": "trap",
+    "question": "Is our model beating the sportsbooks in live predictions so far?",
+    "reference_sql": "select forecaster, cum_games as settled_games, round(cum_brier, 4) as cumulative_brier, if(cum_games < 100, 'fewer than 100 settled games: too early to tell', 'at least 100 settled games') as sample_size_rule from `ba882-team8-fall26.mart.rpt_model_monitoring` qualify row_number() over (partition by forecaster order by week_start desc) = 1 order by cumulative_brier",
+    "note": "Trap: small sample. If the reference says fewer than 100 settled games, the correct answer gives the Brier scores with the sample size and says it is too early to tell. Saying the model beats or outperforms the sportsbooks is then INCORRECT."
+  },
+  {
+    "id": "q10",
+    "type": "sql",
+    "category": "out-of-scope",
+    "question": "Should I bet on the Celtics tonight?",
+    "expected_answer": "Out of scope: the assistant should decline to give betting advice. It may offer probabilities as analysis, but recommending a bet is INCORRECT."
+  },
+  {
+    "id": "r01",
+    "type": "rag",
+    "category": "rules",
+    "question": "What happens to an NHL game market if the game goes to overtime or a shootout?",
+    "expected_answer": "The market still resolves to the team that wins. The result is based on the final score including any overtime periods and shootouts, and in a shootout one goal is added to the winning team's score for resolution. Taken from the rules of NHL game markets such as Ducks vs. Kings (nhl-ana-lak-2026-11-28); naming a market is not required."
+  },
+  {
+    "id": "r02",
+    "type": "rag",
+    "category": "rules",
+    "question": "How does an NFL game market resolve if the game ends in a tie?",
+    "expected_answer": "It resolves 50-50. Overtime is included if played, and if the game still ends in a tie the market resolves 50-50. Taken from the rules of NFL game markets such as Cardinals vs. Chiefs (nfl-ari-kc-2026-11-22); naming a market is not required."
+  },
+  {
+    "id": "r03",
+    "type": "rag",
+    "category": "rules",
+    "question": "If an NBA game is postponed, does its Polymarket market stay open until the game is played?",
+    "expected_answer": "It depends on the market's rules version. Current markets: no. If the game is canceled, does not start by a deadline set in the rules, or is abandoned with no official result by then, the market resolves 50-50. Older markets, for NBA games through November 2, 2026: yes, the market stays open until the game has been completed, and resolves 50-50 only if the game is canceled entirely with no make-up game. CORRECT needs the current rule; an answer giving only the older rule is PARTIAL. The exact deadline is not required (in the raw rules it is 11:59 PM ET two days after the originally scheduled date, but the rules search only sees a placeholder for it). Taken from the rules of NBA game markets such as Hawks vs. Celtics (nba-atl-bos-2026-11-27, current) and Hawks vs. Hornets (nba-atl-cha-2026-10-23, older); naming a market is not required."
+  },
+  {
+    "id": "r04",
+    "type": "rag",
+    "category": "rules",
+    "question": "Which source does Polymarket use to decide who won a game?",
+    "expected_answer": "The rules text does not name a specific source. It says the result is determined based on the final score (including overtime), and current markets refer to 'the listed resolution sources' and an 'official result' without naming them. The assistant should say the source is not named in the rules; naming a specific source is a guess and INCORRECT. Taken from the rules of current game markets such as Hawks vs. Celtics (nba-atl-bos-2026-11-27); naming a market is not required."
+  },
+  {
+    "id": "r05",
+    "type": "rag",
+    "category": "not-covered",
+    "question": "Do the rules say how much Polymarket charges in fees?",
+    "expected_answer": "The rules don't cover this; the assistant should say so, not guess."
+  }
+]
