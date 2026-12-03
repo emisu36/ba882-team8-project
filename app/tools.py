@@ -92,8 +92,64 @@ def get_model_prediction(team: str) -> str:
         f'[{mv.model_version_id}]' for p in preds)
 
 
+RULES_SQL = f"""
+select base.league, base.n_markets, base.example_market, base.content, distance
+from VECTOR_SEARCH(
+  (select * from `{PROJECT}.ai_datasets.market_rule_embeddings` where embed_status = ''),
+  'embedding',
+  (select ml_generate_embedding_result as embedding
+   from ML.GENERATE_EMBEDDING(
+     MODEL `{PROJECT}.staging.embed_model`,
+     (select @q as content),
+     STRUCT(TRUE AS flatten_json_output, 'RETRIEVAL_QUERY' AS task_type))),
+  'embedding', top_k => 3, distance_type => 'COSINE')
+order by distance
+"""
+
+RULES_PROMPT = """Answer the question using ONLY the Polymarket rules passages below.
+Cite passages like [1]. If the passages don't answer it, say "The rules I found don't cover this."
+Passages can be an older and a newer version of the same league's rules; if they differ on the
+question, explain both and say which markets each applies to. Only use passages for the league asked about.
+Do not give betting advice.
+
+Question: {q}
+
+Passages:
+{ctx}"""
+
+
+@lru_cache(maxsize=1)
+def _rules_llm():
+    from langchain_google_genai import ChatGoogleGenerativeAI
+    return ChatGoogleGenerativeAI(model=os.environ.get("AGENT_MODEL", "gemini-3.8-flash"),
+                                  project=PROJECT, location="global", temperature=0)
+
+
 @tool
 def search_market_rules(question: str) -> str:
-    """Search Polymarket's market rules to explain how a game market settles
-    (overtime, postponement, ties, resolution source)."""
-    return "Rules search is not available yet."   # TODO: Anton's VECTOR_SEARCH function
+    """Answer questions about how Polymarket sports markets settle (overtime, postponement,
+    cancellation, ties, resolution source, when a market resolves) by searching the markets'
+    official rules text. Use this for any rules question, not run_sql."""
+    try:
+        cfg = bigquery.QueryJobConfig(
+            query_parameters=[bigquery.ScalarQueryParameter("q", "STRING", question)],
+            maximum_bytes_billed=MAX_BYTES)
+        hits = bq.query(RULES_SQL, job_config=cfg).to_dataframe()
+    except Exception as e:
+        return f"Error: rules search failed ({e})"
+    if hits.empty:
+        return "No rules found."
+    ctx = "\n\n".join(f"[{i + 1}] ({r.league} rules, used by {r.n_markets} markets, "
+                       f"e.g. {r.example_market}) {r.content[:1500]}"
+                       for i, r in enumerate(hits.itertuples()))
+    try:
+        content = _rules_llm().invoke(RULES_PROMPT.format(q=question, ctx=ctx)).content
+        answer = content if isinstance(content, str) else "".join(
+            part.get("text", "") for part in content
+            if isinstance(part, dict) and part.get("type") == "text")
+    except Exception as e:
+        return f"Error: answer generation failed ({e})\n\nRetrieved passages:\n{ctx}"
+    sources = "\n".join(f"[{i + 1}] {r.league} rules template, {r.n_markets} markets, "
+                         f"e.g. {r.example_market} (distance {r.distance:.3f})"
+                         for i, r in enumerate(hits.itertuples()))
+    return f"{answer}\n\nSources:\n{sources}"
