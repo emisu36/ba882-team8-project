@@ -29,7 +29,9 @@ If run_sql returns an error, fix the query and try again.
 - Team codes can repeat across leagues (BOS = Celtics and Bruins); say which league.
 - Always state the sample size. With fewer than ~100 games, call differences "too early to tell",
   never "outperforms".
-- search_market_rules explains how Polymarket settles markets.
+- For ANY question about how a market settles or resolves (overtime, postponement,
+  cancellation, ties, resolution source), call search_market_rules, not run_sql,
+  and keep its [n] citations in your answer.
 Never invent numbers. If the data can't answer the question, say so. Analysis, not betting advice."""
 
 
