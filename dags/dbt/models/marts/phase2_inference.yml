@@ -11,16 +11,109 @@ sources:
 models:
   - name: ml_scoring_set
     description: "Upcoming games (home side, newest snapshot) for the ml_predict DAG to score."
+  # fct_model_predictions and rpt_model_monitoring are read by the data agent (app/tools.py).
+  # persist_docs writes these descriptions to BigQuery and the agent takes them literally,
+  # so keep them in step with the SQL.
   - name: fct_model_predictions
-    description: "Final pre-game model prediction per game, with book/Polymarket prices and result."
+    description: >-
+      Our model's final pre-game forecast. One row per game the model scored before it
+      started (key: league, game_date, matchup_code). Every probability here (p_model,
+      book_mid, poly_mid) is the HOME team's chance to win, and team_won is the home team's
+      result. Includes upcoming games, whose winner_code and team_won are NULL until the
+      result is in. Covers only games since live scoring began, so the settled sample is
+      small: count the rows with team_won IS NOT NULL before comparing forecasters. Use for
+      past forecasts, model vs market on individual games, and to find which team is home.
     tests:
       - unique:
           column_name: "concat(league, '|', cast(game_date as string), '|', matchup_code)"
+    columns:
+      - name: league
+        description: >-
+          League code in lowercase: nba, nhl or nfl. Always filter or join on league as well
+          as on team codes, because the same code exists in several leagues (BOS is the NBA
+          Celtics and the NHL Bruins).
+      - name: game_date
+        description: Date the game starts, in US Eastern time (already Eastern, do not convert).
+      - name: matchup_code
+        description: >-
+          The two team codes in alphabetical order joined by a hyphen, for example BOS-NYK.
+          The order says nothing about home or away. league + game_date + matchup_code
+          identify a game and join to every other table.
+      - name: home_team
+        description: >-
+          Team code of the HOME team. Every probability in this table is this team's chance
+          to win.
+      - name: commence_ts
+        description: >-
+          Scheduled start of the game as a UTC timestamp. Convert to US Eastern before
+          showing it.
+      - name: snapshot_hour
+        description: >-
+          UTC hour of the price snapshot the forecast was made from: the last snapshot before
+          the game started.
+      - name: model_version_id
+        description: Id of the model version that produced p_model.
+      - name: p_model
+        description: Our model's probability, 0 to 1, that the HOME team wins.
+      - name: book_mid
+        description: >-
+          Sportsbook consensus probability, 0 to 1, that the HOME team wins, at the same
+          snapshot (de-vigged average across bookmakers). In rpt_game_gap the same measure is
+          for the alphabetically first team instead.
+      - name: poly_mid
+        description: >-
+          Polymarket midpoint probability, 0 to 1, that the HOME team wins, at the same
+          snapshot.
+      - name: winner_code
+        description: Team code of the winner. NULL while the game is upcoming or not yet settled.
+      - name: team_won
+        description: >-
+          1 if the HOME team won, 0 if it lost, NULL if not settled yet. Filter on team_won
+          IS NOT NULL for accuracy questions.
   - name: rpt_model_monitoring
-    description: "Weekly + cumulative Brier and log loss: our model vs sportsbooks vs Polymarket."
+    description: >-
+      Live accuracy scoreboard. One row per forecaster per week (key: forecaster,
+      week_start). The forecasters are Our model, Sportsbooks and Polymarket, all scored on
+      the same settled games from fct_model_predictions: predicted home-team win probability
+      against whether the home team won. brier and log_loss cover that week only; cum_games
+      and cum_brier run from the first week, so each forecaster's row with the latest
+      week_start holds its overall live score. Lower is better for both metrics. Use for who
+      forecasts better and accuracy over time. Check cum_games first: the live sample is
+      small.
     columns:
       - name: forecaster
+        description: "Who made the forecast: 'Our model', 'Sportsbooks' or 'Polymarket' (exact spelling)."
         tests:
           - accepted_values:
               arguments:
                 values: ['Our model', 'Sportsbooks', 'Polymarket']
+      - name: week_start
+        description: Monday of the week the games were played, by game_date (US Eastern).
+      - name: n_games
+        description: Settled games scored in that week. The same games for all three forecasters.
+      - name: brier
+        description: >-
+          Brier score for that week only: mean squared difference between the predicted
+          home-win probability and the result (1 or 0). 0 is perfect; always saying 50%
+          scores 0.25. Lower is better.
+      - name: log_loss
+        description: >-
+          Log loss for that week only. Lower is better; always saying 50% scores about 0.693.
+          There is no cumulative log loss column.
+      - name: avg_predicted
+        description: >-
+          Average predicted home-win probability that week, 0 to 1. Higher than home_win_rate
+          means the forecaster overrated home teams.
+      - name: home_win_rate
+        description: >-
+          Share of that week's games the home team actually won, 0 to 1. Identical for all
+          three forecasters.
+      - name: cum_games
+        description: >-
+          Running count of settled games from the first week through this week: the live
+          sample size. Below about 100 games, differences between forecasters are too early
+          to call.
+      - name: cum_brier
+        description: >-
+          Brier score over all settled games from the first week through this week. For the
+          overall live score take each forecaster's row with the latest week_start.
