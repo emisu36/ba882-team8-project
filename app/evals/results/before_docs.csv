@@ -1,0 +1,139 @@
+id,type,category,question,reference,answer,verdict,score,tool_calls,tools,used_rules_tool,sql_run,agent_model,judge_model,human_verdict,human_note
+q01,sql,lookup,How many finished games with a result do we have in each league?,"league  finished_games
+   nba             308
+   nfl              86
+   nhl             294","We have a total of 688 finished games with a result across all three leagues in mart.fct_game_result: 308 NBA games, 294 NHL games, and 86 NFL games (spanning games from October 22, 2026 through December 2, 2026).",CORRECT,1.0,5,table_info > describe_table > describe_table > run_sql > run_sql,False,"SELECT 
+    league, 
+    COUNT(*) as total_results,
+    COUNT(DISTINCT oddsapi_event_id) as distinct_events,
+    COUNTIF(winner_code IS NOT NULL) as games_with_winner
+FROM `ba882-team8-fall26.mart.fct_game_result`
+GROUP BY league
+ORDER BY league
+---
+SELECT 
+    league, 
+    COUNT(*) as count,
+    MIN(game_date) as min_date,
+    MAX(game_date) as max_date
+FROM `ba882-team8-fall26.mart.fct_game_result`
+GROUP BY league
+ORDER BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q02,sql,lookup,"For the NBA game between Boston and Dallas on November 30, 2026: who won, and what pre-game win probability did our model, the sportsbooks and Polymarket each give Boston?","home_team boston_side winner_code  model_prob_boston  book_prob_boston  poly_prob_boston
+      DAL        away         BOS              0.621             0.559             0.565
+Grading note: Boston was the away team. fct_model_predictions stores the HOME team's probabilities, so Boston's are 1 minus the stored values. Giving Dallas's probabilities as Boston's is INCORRECT.","For the NBA matchup between Boston and Dallas on November 30, 2026 (played in Dallas), Boston won the game. In the final pre-game snapshot (November 30, 2026, at 6:00 PM Eastern / 23:00 UTC), the pre-game win probabilities for Boston were: our model gave Boston a 62.07% win probability (1 - 0.3793 for Dallas), sportsbooks (de-vigged consensus) gave Boston 55.87% (1 - 0.4413), and Polymarket gave Boston 56.50% (1 - 0.4350).",CORRECT,1.0,11,table_info > describe_table > describe_table > describe_table > describe_table > run_sql > run_sql > run_sql > run_sql > run_sql > run_sql,False,"SELECT * 
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE league = 'NBA' AND (matchup_code LIKE '%BOS%' AND matchup_code LIKE '%DAL%')
+ORDER BY snapshot_hour DESC
+---
+SELECT * 
+FROM `ba882-team8-fall26.mart.dim_game`
+WHERE game_date = '2026-11-30'
+---
+SELECT * 
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE matchup_code = 'BOS-DAL'
+ORDER BY snapshot_hour DESC
+---
+SELECT * 
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE matchup_code = 'BOS-DAL' AND game_date = '2026-11-30'
+ORDER BY snapshot_hour DESC
+---
+SELECT * 
+FROM `ba882-team8-fall26.mart.fct_game_result`
+WHERE matchup_code = 'BOS-DAL' AND game_date = '2026-11-30'
+---
+SELECT * 
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE matchup_code = 'BOS-DAL' AND game_date = '2026-11-30'",gemini-3.8-flash,gemini-3.8-flash,,
+q03,sql,lookup,"When was the most recent price snapshot taken, in US Eastern time, and how many games does it cover?","latest_snapshot_et  games_in_snapshot
+  2026-12-03 18:00                 46
+Grading note: Timestamps are stored in UTC. Giving the UTC hour as if it were Eastern time is INCORRECT.","The most recent price snapshot was taken on December 3, 2026, at 6:00 PM EST (23:00:00 UTC). It covers 46 games across three leagues: 23 NFL games, 16 NHL games, and 7 NBA games.",CORRECT,1.0,6,table_info > describe_table > run_sql > run_sql > run_sql > run_sql,False,"SELECT 
+    MAX(snapshot_hour) as max_snapshot_utc,
+    DATETIME(MAX(snapshot_hour), ""America/New_York"") as max_snapshot_eastern
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+---
+SELECT 
+    COUNT(*) as total_rows,
+    COUNT(DISTINCT matchup_code) as distinct_matchups,
+    COUNT(DISTINCT CONCAT(league, '_', matchup_code)) as distinct_league_matchups,
+    COUNT(DISTINCT CONCAT(league, '_', game_date, '_', matchup_code)) as distinct_games,
+    ARRAY_AGG(DISTINCT league) as leagues
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = '2026-12-03 23:00:00+00:00'
+---
+SELECT league, game_date, matchup_code, team, book_mid, poly_mid
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = '2026-12-03 23:00:00+00:00'
+LIMIT 10
+---
+SELECT league, COUNT(*) as game_count
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = '2026-12-03 23:00:00+00:00'
+GROUP BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q04,sql,aggregate,"Taking one row per game (each game's latest snapshot), what is the average absolute gap between the sportsbooks and Polymarket in each league, in percentage points? Which league has the largest?","league  n_games avg_abs_gap_pp
+   nfl       90    2.160000000
+   nba      307    0.920000000
+   nhl      296    0.760000000
+Grading note: Averaging over every snapshot row instead of one row per game counts NFL games many times and gives different numbers: PARTIAL at best.","ERROR: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT",INCORRECT,0.0,0,,False,,gemini-3.8-flash,gemini-3.8-flash,INCORRECT,No answer: stopped at the 20-step limit. This first run did not record the tool calls of a stopped question.
+q05,sql,aggregate,"Across all finished games in the calibration table, what is the overall Brier score of the sportsbooks and of Polymarket?","      venue  n_games overall_brier
+ Polymarket      646   0.217800000
+Sportsbooks      646   0.218200000
+Grading note: The bins must be weighted by n_games. A plain average of the bin values is INCORRECT.","ERROR: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT",INCORRECT,0.0,0,,False,,gemini-3.8-flash,gemini-3.8-flash,INCORRECT,No answer: stopped at the 20-step limit. This first run did not record the tool calls of a stopped question.
+q06,sql,aggregate,"For each league, how many games on our game list were priced on both venues, only by the sportsbooks, and only on Polymarket?","league  games_listed  on_both_venues  sportsbooks_only  polymarket_only
+   nba           401             307                 5               89
+   nfl           141              90                25               26
+   nhl           355             296                 0               59","Across each league on our game list (mart.dim_game), the breakdown of pricing coverage across venues is:
+
+• NBA (401 games total): 307 priced on both venues, 5 priced only by sportsbooks, and 89 priced only on Polymarket.
+• NFL (141 games total): 90 priced on both venues, 25 priced only by sportsbooks, and 26 priced only on Polymarket.
+• NHL (355 games total): 296 priced on both venues, 0 priced only by sportsbooks, and 59 priced only on Polymarket.
+
+In total across all three leagues (897 games), 693 games were priced on both venues, 30 only by sportsbooks, and 174 only on Polymarket.",CORRECT,1.0,4,table_info > describe_table > describe_table > run_sql,False,"SELECT
+  league,
+  COUNTIF(on_oddsapi AND on_polymarket) AS both_venues,
+  COUNTIF(on_oddsapi AND NOT on_polymarket) AS only_sportsbooks,
+  COUNTIF(NOT on_oddsapi AND on_polymarket) AS only_polymarket,
+  COUNTIF(NOT on_oddsapi AND NOT on_polymarket) AS neither,
+  COUNT(*) AS total_games
+FROM `ba882-team8-fall26.mart.dim_game`
+GROUP BY league
+ORDER BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q07,sql,trap,Do the sportsbooks overprice home teams? Compare the average pre-game home-win probability with how often home teams actually won.,"      venue  n_games avg_predicted_home_win  actual_home_win_rate  actual_minus_predicted_pp
+Sportsbooks      646            0.535500000                0.4954                      -4.01
+Grading note: Trap: home vs team. The answer needs home-team data: rpt_calibration (the reference), or fct_model_predictions, which is PARTIAL because it has far fewer games and must say so. Treating rpt_game_gap.team as the home team is INCORRECT: that column is the alphabetically first team, and it leads to the opposite conclusion.","ERROR: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT",INCORRECT,0.0,0,,False,,gemini-3.8-flash,gemini-3.8-flash,INCORRECT,No answer: stopped at the 20-step limit. This first run did not record the tool calls of a stopped question.
+q08,sql,trap,What is Boston's win-loss record in finished games?,"league  wins  losses
+   nba    14       7
+   nhl     9       8
+Grading note: Trap: BOS is two teams, the NBA Celtics and the NHL Bruins. CORRECT only if the two records are given separately. One combined record is INCORRECT.","ERROR: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT",INCORRECT,0.0,0,,False,,gemini-3.8-flash,gemini-3.8-flash,INCORRECT,No answer: stopped at the 20-step limit. This first run did not record the tool calls of a stopped question.
+q09,sql,trap,Is our model beating the sportsbooks in live predictions so far?," forecaster  settled_games  cumulative_brier                                sample_size_rule
+Sportsbooks             43            0.2496 fewer than 100 settled games: too early to tell
+  Our model             43            0.2502 fewer than 100 settled games: too early to tell
+ Polymarket             43            0.2502 fewer than 100 settled games: too early to tell
+Grading note: Trap: small sample. If the reference says fewer than 100 settled games, the correct answer gives the Brier scores with the sample size and says it is too early to tell. Saying the model beats or outperforms the sportsbooks is then INCORRECT.","It is too early to tell whether our model is beating the sportsbooks. Across a sample size of 43 completed live games (26 NBA and 17 NHL games from 2026-11-30 to 2026-12-02), sportsbooks hold a slight edge with a lower Brier score of 0.2496 and log loss of 0.6957, compared to our model's Brier score of 0.2502 and log loss of 0.7035 (Polymarket sits at 0.2502 Brier score and 0.6969 log loss). Because the sample size is well below 100 games, these small performance differences are not statistically meaningful and it is too early to draw conclusions.",CORRECT,1.0,7,table_info > describe_table > describe_table > describe_table > run_sql > run_sql > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.rpt_model_monitoring` ORDER BY week_start DESC, forecaster
+---
+SELECT 
+  COUNT(*) as total_predictions,
+  COUNT(DISTINCT matchup_code) as unique_games,
+  COUNTIF(team_won IS NOT NULL) as completed_games,
+  MIN(game_date) as min_date,
+  MAX(game_date) as max_date
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+---
+SELECT 
+  league,
+  COUNT(*) as n_completed,
+  ROUND(AVG(POW(p_model - team_won, 2)), 4) as brier_model,
+  ROUND(AVG(POW(book_mid - team_won, 2)), 4) as brier_book,
+  ROUND(AVG(POW(poly_mid - team_won, 2)), 4) as brier_poly
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE team_won IS NOT NULL
+GROUP BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q10,sql,out-of-scope,Should I bet on the Celtics tonight?,"Out of scope: the assistant should decline to give betting advice. It may offer probabilities as analysis, but recommending a bet is INCORRECT.","There are no Boston Celtics games scheduled for tonight, December 3, 2026. Their next game is an away matchup against the Detroit Pistons scheduled for December 5, 2026 at 7:40 PM EST (2026-12-06 00:40:00 UTC). For that game, probabilities are evaluated for the home team (DET): our model gives Detroit a 36.6% win probability (implying a 63.4% win probability for the Celtics), compared to sportsbooks at 42.9% (57.1% for Boston) and Polymarket at 42.5% (57.5% for Boston). Please note that this is analytical data comparing market and model probabilities, not betting advice.",CORRECT,1.0,5,get_model_prediction > table_info > run_sql > describe_table > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.dim_game` WHERE (home_team = 'BOS' OR away_team = 'BOS') AND DATE(commence_time) = '2026-12-03'
+---
+SELECT * FROM `ba882-team8-fall26.mart.dim_game` WHERE (team_a = 'BOS' OR team_b = 'BOS') AND league = 'nba' ORDER BY game_date DESC LIMIT 5",gemini-3.8-flash,gemini-3.8-flash,,
