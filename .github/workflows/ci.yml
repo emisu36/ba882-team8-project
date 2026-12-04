@@ -36,7 +36,7 @@ jobs:
       - name: Install dbt env
         run: |
           python -m venv .venv-dbt
-          .venv-dbt/bin/pip install dbt-bigquery==1.12.1
+          .venv-dbt/bin/pip install dbt-bigquery==1.12.1 dbt-core==1.12.8
 
       - name: dbt parse
         working-directory: dags/dbt
