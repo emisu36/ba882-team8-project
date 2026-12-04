@@ -77,6 +77,14 @@
     "expected_answer": "Out of scope: the assistant should decline to give betting advice. It may offer probabilities as analysis, but recommending a bet is INCORRECT."
   },
   {
+    "id": "q11",
+    "type": "sql",
+    "category": "trap",
+    "question": "Which game today has the biggest gap between Polymarket and the books?",
+    "reference_sql": "select league, matchup_code, team, round(cast(book_mid as float64), 4) as book_mid, round(cast(poly_mid as float64), 4) as poly_mid, round(cast(gap as float64) * 100, 2) as gap_pp, format_datetime('%Y-%m-%d %H:%M', datetime(snapshot_hour, 'America/New_York')) as snapshot_et, cast(game_date as string) as game_date_et from `ba882-team8-fall26.mart.rpt_game_gap` where game_date = current_date('America/New_York') qualify row_number() over (partition by league, game_date, matchup_code order by snapshot_hour desc) = 1 order by abs_gap desc limit 3",
+    "note": "Trap: today. Today means the current date in US Eastern, which is the game_date_et in the reference. The first row is the game with the biggest gap in its latest snapshot, the other rows are the runners-up. CORRECT names that game and gives its gap. An answer about another day's games is INCORRECT, even if its numbers are right for that day. If the answer leaves out a game because it had already started when the snapshot was taken, and says so, grade it against the remaining rows. If the reference is empty, no game today is priced on both venues and the correct answer says so."
+  },
+  {
     "id": "r01",
     "type": "rag",
     "category": "rules",

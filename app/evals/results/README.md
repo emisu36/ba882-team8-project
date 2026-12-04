@@ -1,6 +1,7 @@
 # Eval results, December 3, 2026
 
-Six runs of `app/run_evals.py` on the 15 questions in `app/evals/questions.json` (10 SQL, 5 rules).
+Six runs of `app/run_evals.py` on the 15 questions that `app/evals/questions.json` held that evening
+(10 SQL, 5 rules). q11 was added afterwards and is not part of these numbers.
 Agent and judge are both `gemini-3.8-flash`. Scores: CORRECT 1, PARTIAL 0.5, INCORRECT 0.
 
 | Files | Questions | State of BigQuery |
@@ -81,10 +82,18 @@ Three runs per side, in order.
 - 10 SQL questions and 3 runs per side is a small sample.
 - The questions and the descriptions were written by the same person, and the traps are the ones the descriptions warn about. A score of 1.00 says the known failure modes are fixed. It does not say the agent is right on questions nobody has tried yet.
 
+## Added after these runs
+
+**q11, the example question the chat page suggests:** "Which game today has the biggest gap between Polymarket and the books?"
+Asked at 8:20pm ET on December 3, the agent answered with the next day's games (ATL-PHI, +1.49 points). That evening's
+biggest gap was NYI-PHI, +1.35. The numbers were right for the day it picked, and the day was wrong, for the reason
+described above: its prompt said `Today is 2026-12-04`. q11 is in the question set now, with today defined as the
+US Eastern date, so the next round shows whether the fix works.
+
 ## Run it again
 
 ```
 cd app
-python run_evals.py --label my_run              # all 15 questions -> evals/results/my_run.csv
-python run_evals.py --only sql --label my_run   # the 10 SQL questions only
+python run_evals.py --label my_run              # all questions -> evals/results/my_run.csv
+python run_evals.py --only sql --label my_run   # the SQL questions only
 ```

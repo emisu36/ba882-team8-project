@@ -1,8 +1,8 @@
 """Run the agent on evals/questions.json and score each answer with an LLM judge.
 
 Run from app/ with the env vars from the README:
-    python run_evals.py                              # all 15 questions
-    python run_evals.py --only sql                   # the 10 SQL questions only
+    python run_evals.py                              # all questions
+    python run_evals.py --only sql                   # the SQL questions only
     python run_evals.py --only sql --label before_docs
     AGENT_MODEL=<other-gemini-model> python run_evals.py     # same judge, different agent model
 
