@@ -5,6 +5,9 @@ Calls search_market_rules from app/tools.py. Until the RAG tool is live
 "not available yet" message and this page shows a notice instead.
 """
 import streamlit as st
+from ui import setup_page
+
+setup_page("Ask the Rules", show_header=False)
 
 from tools import search_market_rules
 

@@ -6,6 +6,9 @@ Reads mart.daily_briefing, written by Emily's daily_briefing DAG
 import os
 
 import streamlit as st
+from ui import setup_page
+
+setup_page("Daily Briefing", show_header=False)
 from google.cloud import bigquery
 
 PROJECT = os.environ.get("GCP_PROJECT", "ba882-team8-fall26")
