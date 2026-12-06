@@ -13,6 +13,11 @@ clean-targets: ["target", "dbt_packages"]
 
 models:
   team8_markets:          
+    # write the model and column descriptions from the .yml files into BigQuery;
+    # the data agent's table_info and describe_table tools read them from there
+    +persist_docs:
+      relation: true
+      columns: true
     staging:
       +materialized: view
       +schema: staging
