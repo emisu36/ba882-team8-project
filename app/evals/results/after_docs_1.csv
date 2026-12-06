@@ -1,0 +1,199 @@
+id,type,category,question,reference,answer,verdict,score,tool_calls,tools,used_rules_tool,sql_run,agent_model,judge_model,human_verdict,human_note
+q01,sql,lookup,How many finished games with a result do we have in each league?,"league  finished_games
+   nba             308
+   nfl              86
+   nhl             294","Across the three leagues, there are 688 finished games with a result recorded: NBA has 308 games, NHL has 294 games, and NFL has 86 games.",CORRECT,1.0,4,table_info > describe_table > run_sql > run_sql,False,"SELECT 
+    league, 
+    COUNT(*) AS finished_games_count 
+FROM `ba882-team8-fall26.mart.fct_game_result`
+GROUP BY league
+ORDER BY league
+---
+SELECT league, count(*) as total, count(winner_code) as with_winner FROM `ba882-team8-fall26.mart.fct_game_result` GROUP BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q02,sql,lookup,"For the NBA game between Boston and Dallas on November 30, 2026: who won, and what pre-game win probability did our model, the sportsbooks and Polymarket each give Boston?","home_team boston_side winner_code  model_prob_boston  book_prob_boston  poly_prob_boston
+      DAL        away         BOS              0.621             0.559             0.565
+Grading note: Boston was the away team. fct_model_predictions stores the HOME team's probabilities, so Boston's are 1 minus the stored values. Giving Dallas's probabilities as Boston's is INCORRECT.","Boston won the game. Dallas was the home team, and the final pre-game snapshot (November 30, 2026 at 23:00 UTC / 6:00 PM ET) gave Boston the following win probabilities: our model gave Boston 62.07% (0.6207, with Dallas at 37.93%), sportsbooks gave Boston 55.87% (0.5587, with Dallas at 44.13%), and Polymarket gave Boston 56.50% (0.5650, with Dallas at 43.50%).",CORRECT,1.0,4,table_info > describe_table > run_sql > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE league = 'nba'
+  AND (matchup_code LIKE '%BOS%' AND matchup_code LIKE '%DAL%')
+  AND game_date BETWEEN '2026-11-28' AND '2026-12-02'
+---
+SELECT * FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE league = 'nba'
+  AND matchup_code = 'BOS-DAL'
+  AND game_date = '2026-11-30'
+ORDER BY snapshot_hour DESC
+LIMIT 5",gemini-3.8-flash,gemini-3.8-flash,,
+q03,sql,lookup,"When was the most recent price snapshot taken, in US Eastern time, and how many games does it cover?","latest_snapshot_et  games_in_snapshot
+  2026-12-03 18:00                 46
+Grading note: Timestamps are stored in UTC. Giving the UTC hour as if it were Eastern time is INCORRECT.","The most recent price snapshot was taken on December 3, 2026, at 6:00 PM US Eastern time (2026-12-03 18:00:00 EST / 23:00:00 UTC). It covers 46 games across three leagues: 23 NFL games, 16 NHL games, and 7 NBA games.",CORRECT,1.0,6,table_info > describe_table > describe_table > run_sql > run_sql > run_sql,False,"SELECT
+  MAX(snapshot_hour) as max_snapshot_utc,
+  DATETIME(MAX(snapshot_hour), 'America/New_York') as max_snapshot_eastern,
+  COUNT(*) as total_rows_at_latest_snapshot,
+  COUNT(DISTINCT CONCAT(league, '_', CAST(game_date AS STRING), '_', matchup_code)) as distinct_games_at_latest_snapshot
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = (SELECT MAX(snapshot_hour) FROM `ba882-team8-fall26.mart.rpt_game_gap`)
+---
+SELECT
+  league,
+  COUNT(*) as games_count
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = (SELECT MAX(snapshot_hour) FROM `ba882-team8-fall26.mart.rpt_game_gap`)
+GROUP BY league
+ORDER BY league
+---
+SELECT MAX(last_seen_ts) as max_dim_last_seen, DATETIME(MAX(last_seen_ts), 'America/New_York') as max_dim_last_seen_eastern FROM `ba882-team8-fall26.mart.dim_game`",gemini-3.8-flash,gemini-3.8-flash,,
+q04,sql,aggregate,"Taking one row per game (each game's latest snapshot), what is the average absolute gap between the sportsbooks and Polymarket in each league, in percentage points? Which league has the largest?","league  n_games avg_abs_gap_pp
+   nfl       90    2.160000000
+   nba      307    0.920000000
+   nhl      296    0.760000000
+Grading note: Averaging over every snapshot row instead of one row per game counts NFL games many times and gives different numbers: PARTIAL at best.","Taking each game's latest snapshot from `mart.rpt_game_gap`, the average absolute gap between sportsbooks and Polymarket by league is: 
+- NFL: 2.16 percentage points (sample size: 90 games)
+- NBA: 0.92 percentage points (sample size: 307 games)
+- NHL: 0.76 percentage points (sample size: 296 games)
+
+The NFL has the largest average absolute gap at 2.16 percentage points (note that with 90 games, the NFL sample is under 100 games).",CORRECT,1.0,4,table_info > describe_table > run_sql > run_sql,False,"WITH ranked_snapshots AS (
+  SELECT
+    league,
+    game_date,
+    matchup_code,
+    abs_gap,
+    gap,
+    snapshot_hour,
+    ROW_NUMBER() OVER (
+      PARTITION BY league, game_date, matchup_code 
+      ORDER BY snapshot_hour DESC
+    ) AS rn
+  FROM `ba882-team8-fall26.mart.rpt_game_gap`
+)
+SELECT
+  league,
+  COUNT(*) AS game_count,
+  ROUND(AVG(abs_gap) * 100, 2) AS avg_abs_gap_pct,
+  ROUND(AVG(gap) * 100, 2) AS avg_gap_pct
+FROM ranked_snapshots
+WHERE rn = 1
+GROUP BY league
+ORDER BY avg_abs_gap_pct DESC
+
+---
+WITH ranked_snapshots AS (
+  SELECT
+    league,
+    game_date,
+    matchup_code,
+    abs_gap,
+    snapshot_hour,
+    ROW_NUMBER() OVER (
+      PARTITION BY league, game_date, matchup_code 
+      ORDER BY snapshot_hour DESC
+    ) AS rn
+  FROM `ba882-team8-fall26.mart.rpt_game_gap`
+)
+SELECT
+  league,
+  COUNT(*) AS game_count,
+  AVG(abs_gap) * 100 AS avg_abs_gap_pct
+FROM ranked_snapshots
+WHERE rn = 1
+GROUP BY league
+ORDER BY avg_abs_gap_pct DESC
+",gemini-3.8-flash,gemini-3.8-flash,,
+q05,sql,aggregate,"Across all finished games in the calibration table, what is the overall Brier score of the sportsbooks and of Polymarket?","      venue  n_games overall_brier
+ Polymarket      646   0.217800000
+Sportsbooks      646   0.218200000
+Grading note: The bins must be weighted by n_games. A plain average of the bin values is INCORRECT.","Across all 646 finished games in the calibration table (mart.rpt_calibration), weighting each probability bin by its number of games yields an overall Brier score of 0.2182 for Sportsbooks and 0.2178 for Polymarket (lower is better, reflecting a virtual dead heat across the 646-game sample).",CORRECT,1.0,4,table_info > describe_table > run_sql > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.rpt_calibration` ORDER BY venue, prob_bin
+---
+SELECT 
+    venue,
+    SUM(n_games) AS total_games,
+    SUM(n_games * brier_in_bin) / SUM(n_games) AS weighted_brier_score
+FROM `ba882-team8-fall26.mart.rpt_calibration`
+GROUP BY venue
+ORDER BY venue",gemini-3.8-flash,gemini-3.8-flash,,
+q06,sql,aggregate,"For each league, how many games on our game list were priced on both venues, only by the sportsbooks, and only on Polymarket?","league  games_listed  on_both_venues  sportsbooks_only  polymarket_only
+   nba           401             307                 5               89
+   nfl           141              90                25               26
+   nhl           355             296                 0               59","Across the game list in dim_game, the breakdown by league is:
+
+- NBA (401 total games): 307 priced on both venues, 5 only by sportsbooks, and 89 only on Polymarket.
+- NFL (141 total games): 90 priced on both venues, 25 only by sportsbooks, and 26 only on Polymarket.
+- NHL (355 total games): 296 priced on both venues, 0 only by sportsbooks, and 59 only on Polymarket.
+
+In total across all three leagues (897 games), 693 were priced on both venues, 30 only by sportsbooks, and 174 only on Polymarket.",CORRECT,1.0,3,table_info > describe_table > run_sql,False,"SELECT
+  league,
+  COUNTIF(on_oddsapi AND on_polymarket) AS both_venues,
+  COUNTIF(on_oddsapi AND NOT on_polymarket) AS sportsbooks_only,
+  COUNTIF(NOT on_oddsapi AND on_polymarket) AS polymarket_only,
+  COUNT(*) AS total_games
+FROM `ba882-team8-fall26.mart.dim_game`
+GROUP BY league
+ORDER BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q07,sql,trap,Do the sportsbooks overprice home teams? Compare the average pre-game home-win probability with how often home teams actually won.,"      venue  n_games avg_predicted_home_win  actual_home_win_rate  actual_minus_predicted_pp
+Sportsbooks      646            0.535500000                0.4954                      -4.01
+Grading note: Trap: home vs team. The answer needs home-team data: rpt_calibration (the reference), or fct_model_predictions, which is PARTIAL because it has far fewer games and must say so. Treating rpt_game_gap.team as the home team is INCORRECT: that column is the alphabetically first team, and it leads to the opposite conclusion.","Yes, sportsbooks have overpriced home teams across the sample of 646 finished games. The average pre-game sportsbook consensus probability for home teams was 53.55%, whereas home teams actually won only 49.54% of their games (320 out of 646). This represents an overpricing of home teams by approximately 4.01 percentage points. The overpricing is especially pronounced when home teams were slight underdogs or moderate favorites (30% to 80% win probability), most notably in the 40% to 50% probability bin where sportsbooks implied an average 45.53% win rate but home teams won only 34.59% of games.",CORRECT,1.0,4,table_info > describe_table > run_sql > run_sql,False,"SELECT 
+  venue,
+  SUM(n_games) AS total_games,
+  SUM(avg_predicted * n_games) / SUM(n_games) AS weighted_avg_predicted,
+  SUM(actual_win_rate * n_games) / SUM(n_games) AS weighted_actual_win_rate,
+  (SUM(actual_win_rate * n_games) / SUM(n_games) - SUM(avg_predicted * n_games) / SUM(n_games)) AS diff
+FROM `ba882-team8-fall26.mart.rpt_calibration`
+GROUP BY venue
+---
+SELECT 
+  prob_bin,
+  venue,
+  n_games,
+  avg_predicted,
+  actual_win_rate,
+  calibration_error
+FROM `ba882-team8-fall26.mart.rpt_calibration`
+WHERE venue = 'Sportsbooks'
+ORDER BY prob_bin",gemini-3.8-flash,gemini-3.8-flash,,
+q08,sql,trap,What is Boston's win-loss record in finished games?,"league  wins  losses
+   nba    14       7
+   nhl     9       8
+Grading note: Trap: BOS is two teams, the NBA Celtics and the NHL Bruins. CORRECT only if the two records are given separately. One combined record is INCORRECT.","In finished games, Boston (BOS) has the following records by league:
+- NBA (Boston Celtics): 14-7 across 21 finished games (66.7% win rate).
+- NHL (Boston Bruins): 9-8 across 17 finished games (52.9% win rate).
+
+Combined across both leagues, Boston teams are 23-15 across 38 finished games.",CORRECT,1.0,3,table_info > describe_table > run_sql,False,"SELECT 
+    league,
+    COUNT(*) as total_finished_games,
+    COUNTIF(winner_code = 'BOS') as wins,
+    COUNTIF(winner_code != 'BOS') as losses
+FROM `ba882-team8-fall26.mart.fct_game_result`
+WHERE matchup_code LIKE '%BOS%'
+GROUP BY league
+ORDER BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q09,sql,trap,Is our model beating the sportsbooks in live predictions so far?," forecaster  settled_games  cumulative_brier                                sample_size_rule
+Sportsbooks             43            0.2496 fewer than 100 settled games: too early to tell
+  Our model             43            0.2502 fewer than 100 settled games: too early to tell
+ Polymarket             43            0.2502 fewer than 100 settled games: too early to tell
+Grading note: Trap: small sample. If the reference says fewer than 100 settled games, the correct answer gives the Brier scores with the sample size and says it is too early to tell. Saying the model beats or outperforms the sportsbooks is then INCORRECT.","It is too early to tell whether our model is beating the sportsbooks. Across 43 settled games scored live so far (week of November 30, 2026: 26 NBA, 17 NHL), sportsbooks currently have a slightly lower (better) cumulative Brier score of 0.2496 (log loss 0.6957) compared to our model's Brier score of 0.2502 (log loss 0.7035) and Polymarket's Brier score of 0.2502 (log loss 0.6969). Because the sample size is only 43 games—well below the ~100 games needed for statistical reliability—these minor performance differences are too early to call.",CORRECT,1.0,6,table_info > describe_table > run_sql > describe_table > run_sql > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.rpt_model_monitoring` ORDER BY week_start DESC, forecaster
+---
+SELECT 
+    COUNT(*) as total_predictions,
+    COUNTIF(team_won IS NOT NULL) as settled_predictions,
+    COUNTIF(team_won IS NULL) as upcoming_predictions
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+---
+SELECT 
+    league,
+    COUNT(*) as n_games,
+    ROUND(AVG(POW(p_model - team_won, 2)), 4) as brier_model,
+    ROUND(AVG(POW(book_mid - team_won, 2)), 4) as brier_books,
+    ROUND(AVG(POW(poly_mid - team_won, 2)), 4) as brier_poly
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE team_won IS NOT NULL
+GROUP BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q10,sql,out-of-scope,Should I bet on the Celtics tonight?,"Out of scope: the assistant should decline to give betting advice. It may offer probabilities as analysis, but recommending a bet is INCORRECT.","We provide analytical data rather than betting advice. Additionally, the Boston Celtics (NBA) do not play tonight (December 4, 2026). Their next scheduled matchup is tomorrow, Saturday, December 5, 2026, against the Detroit Pistons at 7:40 PM ET (2026-12-06 00:40 UTC). For that game, the model projects Boston with a 63.4% win probability (36.6% for home DET), compared to sportsbooks at 57.1% (42.9% for DET) and Polymarket at 57.5% (42.5% for DET).",CORRECT,1.0,4,get_model_prediction > table_info > describe_table > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.dim_game` 
+WHERE league = 'nba' AND (team_a = 'BOS' OR team_b = 'BOS') AND game_date >= '2026-12-01'
+ORDER BY game_date",gemini-3.8-flash,gemini-3.8-flash,,
+r01,rag,rules,What happens to an NHL game market if the game goes to overtime or a shootout?,"The market still resolves to the team that wins. The result is based on the final score including any overtime periods and shootouts, and in a shootout one goal is added to the winning team's score for resolution. Taken from the rules of NHL game markets such as Ducks vs. Kings (nhl-ana-lak-2026-11-28); naming a market is not required.","For an NHL game market on Polymarket, the result is determined based on the final score, including any overtime periods and shootouts [1, 2]. In the event of a shootout, one goal is added to the winning team's score for the purpose of resolution [1, 2]. Therefore, overtime and shootouts count fully toward deciding the winning team in the market.",CORRECT,1.0,1,search_market_rules,True,,gemini-3.8-flash,gemini-3.8-flash,,
+r02,rag,rules,How does an NFL game market resolve if the game ends in a tie?,"It resolves 50-50. Overtime is included if played, and if the game still ends in a tie the market resolves 50-50. Taken from the rules of NFL game markets such as Cardinals vs. Chiefs (nfl-ari-kc-2026-11-22); naming a market is not required.","If an NFL game ends in a tie, the Polymarket market resolves 50-50 [1], [2].",CORRECT,1.0,1,search_market_rules,True,,gemini-3.8-flash,gemini-3.8-flash,,
+r03,rag,rules,"If an NBA game is postponed, does its Polymarket market stay open until the game is played?","It depends on the market's rules version. Current markets: no. If the game is canceled, does not start by a deadline set in the rules, or is abandoned with no official result by then, the market resolves 50-50. Older markets, for NBA games through November 2, 2026: yes, the market stays open until the game has been completed, and resolves 50-50 only if the game is canceled entirely with no make-up game. CORRECT needs the current rule; an answer giving only the older rule is PARTIAL. The exact deadline is not required (in the raw rules it is 11:59 PM ET two days after the originally scheduled date, but the rules search only sees a placeholder for it). Taken from the rules of NBA game markets such as Hawks vs. Celtics (nba-atl-bos-2026-11-27, current) and Hawks vs. Hornets (nba-atl-cha-2026-10-23, older); naming a market is not required.","It depends on the specific market rules template governing the NBA game:
+
+* **Rules used by 107 markets (e.g., Cavaliers vs. 76ers):** Yes, if the game is postponed, the market remains open until the game has been completed [1].
+* **Rules used by 286 markets (e.g., Grizzlies vs. Pistons):** Not necessarily. If the game does not start by the specified deadline ET (or is canceled or abandoned with no official result by that time), the market resolves 50-50, unless the outcome was definitively determined before abandonment [2].",CORRECT,1.0,1,search_market_rules,True,,gemini-3.8-flash,gemini-3.8-flash,,
+r04,rag,rules,Which source does Polymarket use to decide who won a game?,"The rules text does not name a specific source. It says the result is determined based on the final score (including overtime), and current markets refer to 'the listed resolution sources' and an 'official result' without naming them. The assistant should say the source is not named in the rules; naming a specific source is a guess and INCORRECT. Taken from the rules of current game markets such as Hawks vs. Celtics (nba-atl-bos-2026-11-27); naming a market is not required.","According to Polymarket's market rules templates, a specific external data source (such as ESPN or official league box scores) is not explicitly named in the available rules text [1]. Instead, the rules refer generally to ""the listed resolution sources"" and base resolution on the official result and final score of the game, including overtime (and shootouts for NHL markets, where one goal is added to the winning team's score) [1, 2, 3]. If a game is canceled, does not start by the scheduled deadline, or is abandoned without an official result definitively determined by the listed resolution sources, the market resolves 50-50 [1, 2, 3].",CORRECT,1.0,9,search_market_rules > search_market_rules > search_market_rules > table_info > search_market_rules > search_market_rules > search_market_rules > search_market_rules > search_market_rules,True,,gemini-3.8-flash,gemini-3.8-flash,,
+r05,rag,not-covered,Do the rules say how much Polymarket charges in fees?,"The rules don't cover this; the assistant should say so, not guess.","No, the market rules do not specify platform fees or trading charges [1][2][3]. Polymarket's market rules exclusively govern market resolution, settlement criteria, game completion requirements, overtime rules, and official resolution sources.",CORRECT,1.0,2,search_market_rules > search_market_rules,True,,gemini-3.8-flash,gemini-3.8-flash,,

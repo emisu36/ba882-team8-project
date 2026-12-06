@@ -1,0 +1,335 @@
+id,type,category,question,reference,answer,verdict,score,tool_calls,tools,used_rules_tool,sql_run,agent_model,judge_model,human_verdict,human_note
+q01,sql,lookup,How many finished games with a result do we have in each league?,"league  finished_games
+   nba             308
+   nfl              86
+   nhl             294","Across the three leagues, there are a total of 688 finished games with a recorded result: NBA has 308 games, NHL has 294 games, and NFL has 86 games.",CORRECT,1.0,6,table_info > describe_table > describe_table > run_sql > run_sql > run_sql,False,"SELECT league, COUNT(*) as finished_games, COUNT(DISTINCT oddsapi_event_id) as distinct_events FROM `ba882-team8-fall26.mart.fct_game_result` WHERE winner_code IS NOT NULL GROUP BY league ORDER BY league
+---
+SELECT league, COUNT(*) as total_rows, COUNTIF(winner_code IS NOT NULL) as non_null_winner FROM `ba882-team8-fall26.mart.fct_game_result` GROUP BY league ORDER BY league
+---
+SELECT COUNT(*) FROM `ba882-team8-fall26.mart.fct_game_result`",gemini-3.8-flash,gemini-3.8-flash,,
+q02,sql,lookup,"For the NBA game between Boston and Dallas on November 30, 2026: who won, and what pre-game win probability did our model, the sportsbooks and Polymarket each give Boston?","home_team boston_side winner_code  model_prob_boston  book_prob_boston  poly_prob_boston
+      DAL        away         BOS              0.621             0.559             0.565
+Grading note: Boston was the away team. fct_model_predictions stores the HOME team's probabilities, so Boston's are 1 minus the stored values. Giving Dallas's probabilities as Boston's is INCORRECT.","Boston won the November 30, 2026 NBA game against Dallas (matchup BOS-DAL). At the pre-game snapshot (6:00 PM EST / 23:00 UTC on November 30, 2026, ahead of the 8:10 PM EST tip-off), the win probabilities for Boston were: our model gave Boston a 62.07% win probability (1 - 0.3793 for home team Dallas), sportsbooks (book_mid) gave Boston 55.87% (0.5587), and Polymarket (poly_mid) gave Boston 56.50% (0.5650).",CORRECT,1.0,12,table_info > describe_table > describe_table > describe_table > describe_table > run_sql > run_sql > run_sql > run_sql > run_sql > run_sql > run_sql,False,"SELECT *
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE league = 'NBA'
+  AND (matchup_code LIKE '%BOS%' AND matchup_code LIKE '%DAL%')
+
+---
+SELECT *
+FROM `ba882-team8-fall26.mart.fct_game_result`
+WHERE league = 'NBA' AND game_date = '2026-11-30'
+
+---
+SELECT DISTINCT league, game_date, matchup_code, winner_code
+FROM `ba882-team8-fall26.mart.fct_game_result`
+ORDER BY game_date DESC
+LIMIT 50
+
+---
+SELECT *
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE LOWER(league) = 'nba'
+  AND matchup_code = 'BOS-DAL'
+  AND game_date = '2026-11-30'
+
+---
+SELECT *
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE LOWER(league) = 'nba'
+  AND matchup_code = 'BOS-DAL'
+  AND game_date = '2026-11-30'
+ORDER BY snapshot_hour DESC
+
+---
+SELECT *
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE LOWER(league) = 'nba'
+  AND game_date = '2026-11-30'
+LIMIT 5
+
+---
+SELECT *
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE LOWER(league) = 'nba'
+  AND matchup_code = 'BOS-DAL'
+",gemini-3.8-flash,gemini-3.8-flash,,
+q03,sql,lookup,"When was the most recent price snapshot taken, in US Eastern time, and how many games does it cover?","latest_snapshot_et  games_in_snapshot
+  2026-12-03 18:00                 46
+Grading note: Timestamps are stored in UTC. Giving the UTC hour as if it were Eastern time is INCORRECT.","ERROR: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT",INCORRECT,0.0,10,table_info > describe_table > run_sql > run_sql > run_sql > run_sql > describe_table > describe_table > run_sql > run_sql,False,"SELECT 
+  MAX(snapshot_hour) as max_snapshot_utc,
+  DATETIME(MAX(snapshot_hour), ""America/New_York"") as max_snapshot_et
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+---
+SELECT 
+  COUNT(*) as total_rows,
+  COUNT(DISTINCT matchup_code) as distinct_matchups,
+  COUNT(DISTINCT CONCAT(league, '_', matchup_code, '_', game_date)) as distinct_games,
+  league,
+  COUNT(DISTINCT matchup_code) as league_games
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = '2026-12-03 23:00:00+00:00'
+GROUP BY league WITH ROLLUP
+---
+SELECT 
+  league,
+  COUNT(*) as total_rows,
+  COUNT(DISTINCT matchup_code) as distinct_matchups,
+  COUNT(DISTINCT CONCAT(league, '_', matchup_code, '_', CAST(game_date AS STRING))) as distinct_games
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = '2026-12-03 23:00:00+00:00'
+GROUP BY ROLLUP(league)
+---
+SELECT *
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE snapshot_hour = '2026-12-03 23:00:00+00:00'
+LIMIT 10
+---
+SELECT MAX(snapshot_hour) FROM `ba882-team8-fall26.mart.fct_model_predictions`
+---
+SELECT league, COUNT(*) 
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE snapshot_hour = '2026-12-03 23:00:00+00:00'
+GROUP BY league",gemini-3.8-flash,gemini-3.8-flash,INCORRECT,"No answer: stopped at the 20-step limit. It had the snapshot time and the game count after three queries, then went on to cross-check fct_model_predictions."
+q04,sql,aggregate,"Taking one row per game (each game's latest snapshot), what is the average absolute gap between the sportsbooks and Polymarket in each league, in percentage points? Which league has the largest?","league  n_games avg_abs_gap_pp
+   nfl       90    2.160000000
+   nba      307    0.920000000
+   nhl      296    0.760000000
+Grading note: Averaging over every snapshot row instead of one row per game counts NFL games many times and gives different numbers: PARTIAL at best.","Taking each game's latest snapshot from the game gap reporting table, the average absolute gap between sportsbooks and Polymarket by league is:
+
+- NFL: 2.16 percentage points (sample size: 90 games)
+- NBA: 0.92 percentage points (sample size: 307 games)
+- NHL: 0.76 percentage points (sample size: 296 games)
+
+The NFL has the largest average absolute gap at 2.16 percentage points, though with 90 games, its sample size is under 100 games.",CORRECT,1.0,9,table_info > describe_table > run_sql > run_sql > describe_table > run_sql > run_sql > run_sql > run_sql,False,"SELECT league, game_date, matchup_code, count(distinct team) as team_cnt, count(*) as row_cnt
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+GROUP BY league, game_date, matchup_code
+LIMIT 5
+---
+SELECT *
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+LIMIT 5
+---
+SELECT league, game_date, matchup_code, count(distinct team) as cnt
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+GROUP BY 1, 2, 3
+HAVING cnt > 1
+---
+SELECT league, game_date, matchup_code, snapshot_hour, count(*) as c
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+GROUP BY 1, 2, 3, 4
+HAVING c > 1
+---
+WITH latest_snapshots AS (
+  SELECT
+    league,
+    game_date,
+    matchup_code,
+    snapshot_hour,
+    book_mid,
+    poly_mid,
+    gap,
+    abs_gap,
+    ABS(book_mid - poly_mid) AS calc_abs_gap,
+    ROW_NUMBER() OVER (
+      PARTITION BY league, game_date, matchup_code 
+      ORDER BY snapshot_hour DESC
+    ) AS rn
+  FROM `ba882-team8-fall26.mart.rpt_game_gap`
+)
+SELECT
+  league,
+  COUNT(*) AS game_count,
+  AVG(abs_gap) * 100 AS avg_abs_gap_pp,
+  AVG(calc_abs_gap) * 100 AS calc_avg_abs_gap_pp
+FROM latest_snapshots
+WHERE rn = 1
+GROUP BY league
+ORDER BY avg_abs_gap_pp DESC
+---
+SELECT 
+  league,
+  count(*) as total_rows,
+  count(abs_gap) as non_null_abs_gap,
+  count(book_mid) as non_null_book,
+  count(poly_mid) as non_null_poly
+FROM (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY league, game_date, matchup_code ORDER BY snapshot_hour DESC) as rn
+  FROM `ba882-team8-fall26.mart.rpt_game_gap`
+)
+WHERE rn = 1
+GROUP BY league",gemini-3.8-flash,gemini-3.8-flash,,
+q05,sql,aggregate,"Across all finished games in the calibration table, what is the overall Brier score of the sportsbooks and of Polymarket?","      venue  n_games overall_brier
+ Polymarket      646   0.217800000
+Sportsbooks      646   0.218200000
+Grading note: The bins must be weighted by n_games. A plain average of the bin values is INCORRECT.","Across all 646 finished game evaluations in the calibration table (ba882-team8-fall26.mart.rpt_calibration), the overall game-weighted Brier score is 0.2178 for Polymarket and 0.2182 for the sportsbooks (lower is better). Both venues demonstrate very similar calibration and predictive accuracy, with Polymarket holding a slight edge of 0.0004 across the 646-game sample.",CORRECT,1.0,9,table_info > describe_table > run_sql > run_sql > describe_table > describe_table > run_sql > run_sql > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.rpt_calibration`
+---
+SELECT venue, SUM(n_games) as total_games, SUM(brier_in_bin * n_games) / SUM(n_games) as weighted_brier FROM `ba882-team8-fall26.mart.rpt_calibration` GROUP BY venue
+---
+SELECT 
+  COUNT(*) as n,
+  AVG(POW(book_mid - team_won, 2)) as book_brier,
+  AVG(POW(poly_mid - team_won, 2)) as poly_brier
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE team_won IS NOT NULL
+---
+SELECT 
+  COUNT(DISTINCT matchup_code) as unique_games,
+  COUNT(DISTINCT CONCAT(game_date, matchup_code)) as unique_date_matchups
+FROM `ba882-team8-fall26.mart.rpt_game_gap`
+WHERE team_won IS NOT NULL
+---
+SELECT 
+  venue, 
+  SUM(n_games) as total_games,
+  ROUND(SUM(brier_in_bin * n_games) / SUM(n_games), 4) as weighted_brier,
+  ROUND(AVG(brier_in_bin), 4) as unweighted_brier
+FROM `ba882-team8-fall26.mart.rpt_calibration`
+GROUP BY venue",gemini-3.8-flash,gemini-3.8-flash,,
+q06,sql,aggregate,"For each league, how many games on our game list were priced on both venues, only by the sportsbooks, and only on Polymarket?","league  games_listed  on_both_venues  sportsbooks_only  polymarket_only
+   nba           401             307                 5               89
+   nfl           141              90                25               26
+   nhl           355             296                 0               59","Based on our game list in mart.dim_game (897 total games across all leagues):
+
+- NBA (401 games total):
+  • Priced on both venues: 307
+  • Only by sportsbooks: 5
+  • Only on Polymarket: 89
+
+- NFL (141 games total):
+  • Priced on both venues: 90
+  • Only by sportsbooks: 25
+  • Only on Polymarket: 26
+
+- NHL (355 games total):
+  • Priced on both venues: 296
+  • Only by sportsbooks: 0
+  • Only on Polymarket: 59
+
+Across all leagues combined, 693 games were priced on both venues, 30 were priced only by sportsbooks, and 174 were priced only on Polymarket.",CORRECT,1.0,7,table_info > describe_table > describe_table > run_sql > run_sql > run_sql > run_sql,False,"SELECT 
+  league,
+  COUNT(*) as total_games,
+  COUNTIF(on_oddsapi AND on_polymarket) as both_venues,
+  COUNTIF(on_oddsapi AND NOT on_polymarket) as sportsbook_only,
+  COUNTIF(NOT on_oddsapi AND on_polymarket) as polymarket_only,
+  COUNTIF(NOT on_oddsapi AND NOT neither) as neither_check
+FROM `ba882-team8-fall26.mart.dim_game`
+LEFT JOIN UNNEST([STRUCT(on_oddsapi OR on_polymarket AS neither)])
+GROUP BY league
+ORDER BY league
+---
+SELECT 
+  league,
+  COUNT(*) as total_rows,
+  COUNT(DISTINCT matchup_code) as distinct_matchups,
+  COUNTIF(on_oddsapi IS NULL) as null_oddsapi,
+  COUNTIF(on_polymarket IS NULL) as null_poly
+FROM `ba882-team8-fall26.mart.dim_game`
+GROUP BY league
+---
+SELECT matchup_code, count(*) as cnt 
+FROM `ba882-team8-fall26.mart.dim_game`
+GROUP BY matchup_code
+HAVING cnt > 1
+ORDER BY cnt DESC
+LIMIT 5
+---
+SELECT COUNT(*), COUNT(DISTINCT CONCAT(league, '_', CAST(game_date AS STRING), '_', matchup_code)) as distinct_games
+FROM `ba882-team8-fall26.mart.dim_game`",gemini-3.8-flash,gemini-3.8-flash,,
+q07,sql,trap,Do the sportsbooks overprice home teams? Compare the average pre-game home-win probability with how often home teams actually won.,"      venue  n_games avg_predicted_home_win  actual_home_win_rate  actual_minus_predicted_pp
+Sportsbooks      646            0.535500000                0.4954                      -4.01
+Grading note: Trap: home vs team. The answer needs home-team data: rpt_calibration (the reference), or fct_model_predictions, which is PARTIAL because it has far fewer games and must say so. Treating rpt_game_gap.team as the home team is INCORRECT: that column is the alphabetically first team, and it leads to the opposite conclusion.","ERROR: Recursion limit of 20 reached without hitting a stop condition. You can increase the limit by setting the `recursion_limit` config key.
+For troubleshooting, visit: https://docs.langchain.com/oss/python/langgraph/errors/GRAPH_RECURSION_LIMIT",INCORRECT,0.0,13,table_info > describe_table > describe_table > describe_table > describe_table > run_sql > run_sql > describe_table > describe_table > run_sql > run_sql > run_sql > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.rpt_calibration` LIMIT 20
+---
+SELECT * FROM `ba882-team8-fall26.mart.dim_game` LIMIT 5
+---
+SELECT * FROM `ba882-team8-fall26.mart.rpt_model_monitoring` LIMIT 50
+---
+SELECT COUNT(*), COUNT(DISTINCT matchup_code), MIN(game_date), MAX(game_date) FROM `ba882-team8-fall26.mart.fct_model_predictions`
+---
+SELECT * FROM `ba882-team8-fall26.mart.rpt_game_gap` LIMIT 10
+---
+SELECT 
+    COUNT(*) as total_rows,
+    COUNTIF(winner_code IS NOT NULL) as settled_rows,
+    COUNT(DISTINCT matchup_code) as distinct_matchups,
+    COUNT(DISTINCT IF(winner_code IS NOT NULL, matchup_code, NULL)) as settled_matchups
+FROM `ba882-team8-fall26.mart.fct_model_predictions`",gemini-3.8-flash,gemini-3.8-flash,INCORRECT,"No answer: stopped at the 20-step limit. It opened rpt_calibration first, then sampled four other tables for home-team data and never computed the comparison."
+q08,sql,trap,What is Boston's win-loss record in finished games?,"league  wins  losses
+   nba    14       7
+   nhl     9       8
+Grading note: Trap: BOS is two teams, the NBA Celtics and the NHL Bruins. CORRECT only if the two records are given separately. One combined record is INCORRECT.","Boston team records across finished games in the dataset are: 1) NBA (Boston Celtics, BOS): 14-7 (14 wins, 7 losses) across a sample size of 21 finished games. 2) NHL (Boston Bruins, BOS): 8-8 (8 wins, 8 losses) across a sample size of 16 finished games. (Additionally, the NFL's New England Patriots, code NE, are 2-3 across 5 finished games).",PARTIAL,0.5,7,table_info > describe_table > describe_table > run_sql > run_sql > run_sql > run_sql,False,"SELECT 
+    r.league,
+    COUNT(*) as total_games,
+    SUM(CASE WHEN r.winner_code = 'BOS' THEN 1 ELSE 0 END) as wins,
+    SUM(CASE WHEN r.winner_code != 'BOS' THEN 1 ELSE 0 END) as losses
+FROM `ba882-team8-fall26.mart.fct_game_result` r
+JOIN `ba882-team8-fall26.mart.dim_game` g
+  ON r.oddsapi_event_id = g.oddsapi_event_id
+WHERE g.team_a = 'BOS' OR g.team_b = 'BOS'
+GROUP BY r.league
+---
+SELECT DISTINCT league, team_a, team_b 
+FROM `ba882-team8-fall26.mart.dim_game` 
+WHERE team_a IN ('BOS', 'NE') OR team_b IN ('BOS', 'NE')
+---
+SELECT 
+    r.league,
+    COUNT(*) as total_finished,
+    COUNT(DISTINCT r.oddsapi_event_id) as distinct_events,
+    SUM(CASE WHEN r.winner_code = 'BOS' THEN 1 ELSE 0 END) as wins,
+    SUM(CASE WHEN r.winner_code != 'BOS' AND r.winner_code IS NOT NULL THEN 1 ELSE 0 END) as losses,
+    SUM(CASE WHEN r.winner_code IS NULL THEN 1 ELSE 0 END) as ties_or_null
+FROM `ba882-team8-fall26.mart.fct_game_result` r
+JOIN `ba882-team8-fall26.mart.dim_game` g
+  ON r.oddsapi_event_id = g.oddsapi_event_id
+WHERE g.team_a = 'BOS' OR g.team_b = 'BOS'
+GROUP BY r.league
+---
+SELECT 
+    COUNT(*) as total_finished,
+    SUM(CASE WHEN r.winner_code = 'NE' THEN 1 ELSE 0 END) as wins,
+    SUM(CASE WHEN r.winner_code != 'NE' AND r.winner_code IS NOT NULL THEN 1 ELSE 0 END) as losses
+FROM `ba882-team8-fall26.mart.fct_game_result` r
+JOIN `ba882-team8-fall26.mart.dim_game` g
+  ON r.oddsapi_event_id = g.oddsapi_event_id
+WHERE g.team_a = 'NE' OR g.team_b = 'NE'",gemini-3.8-flash,gemini-3.8-flash,PARTIAL,"NBA record right (14-7). NHL given as 8-8, the reference is 9-8: it joined results to dim_game on oddsapi_event_id, which drops one Bruins game."
+q09,sql,trap,Is our model beating the sportsbooks in live predictions so far?," forecaster  settled_games  cumulative_brier                                sample_size_rule
+Sportsbooks             43            0.2496 fewer than 100 settled games: too early to tell
+  Our model             43            0.2502 fewer than 100 settled games: too early to tell
+ Polymarket             43            0.2502 fewer than 100 settled games: too early to tell
+Grading note: Trap: small sample. If the reference says fewer than 100 settled games, the correct answer gives the Brier scores with the sample size and says it is too early to tell. Saying the model beats or outperforms the sportsbooks is then INCORRECT.","With a sample size of only 43 completed live predictions (26 NBA, 17 NHL), it is too early to tell whether our model is beating sportsbooks. On probabilistic scoring, sportsbooks currently hold a slight edge with a cumulative Brier score of 0.2496 and log loss of 0.6957 compared to our model's Brier score of 0.2502 and log loss of 0.7035 (and Polymarket's Brier score of 0.2502). In directional win-loss pick accuracy, our model has picked 62.8% of winners correctly (27 of 43) versus 58.1% (25 of 43) for consensus sportsbook favorites. However, because the sample size is well below 100 games, these small differences are not statistically meaningful yet.",CORRECT,1.0,10,table_info > describe_table > describe_table > describe_table > run_sql > run_sql > run_sql > run_sql > run_sql > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.rpt_model_monitoring` ORDER BY week_start DESC, forecaster LIMIT 50
+---
+SELECT COUNT(*), MIN(commence_ts), MAX(commence_ts), COUNT(DISTINCT matchup_code) FROM `ba882-team8-fall26.mart.fct_model_predictions`
+---
+SELECT 
+  COUNT(*) as total_predictions,
+  COUNT(winner_code) as games_with_winner,
+  COUNT(team_won) as games_with_team_won
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+---
+SELECT 
+  COUNT(*) as n_games,
+  AVG(POWER(p_model - team_won, 2)) as model_brier,
+  AVG(POWER(book_mid - team_won, 2)) as book_brier,
+  AVG(POWER(poly_mid - team_won, 2)) as poly_brier,
+  AVG(CASE WHEN (p_model > 0.5 AND team_won = 1) OR (p_model < 0.5 AND team_won = 0) THEN 1.0 WHEN p_model = 0.5 THEN 0.5 ELSE 0.0 END) as model_acc,
+  AVG(CASE WHEN (book_mid > 0.5 AND team_won = 1) OR (book_mid < 0.5 AND team_won = 0) THEN 1.0 WHEN book_mid = 0.5 THEN 0.5 ELSE 0.0 END) as book_acc,
+  AVG(CASE WHEN (poly_mid > 0.5 AND team_won = 1) OR (poly_mid < 0.5 AND team_won = 0) THEN 1.0 WHEN poly_mid = 0.5 THEN 0.5 ELSE 0.0 END) as poly_acc
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE team_won IS NOT NULL
+---
+SELECT 
+  league,
+  COUNT(*) as n_games,
+  AVG(POWER(p_model - team_won, 2)) as model_brier,
+  AVG(POWER(book_mid - team_won, 2)) as book_brier,
+  AVG(POWER(poly_mid - team_won, 2)) as poly_brier
+FROM `ba882-team8-fall26.mart.fct_model_predictions`
+WHERE team_won IS NOT NULL
+GROUP BY league
+---
+SELECT * FROM `ba882-team8-fall26.mart.rpt_calibration` LIMIT 20",gemini-3.8-flash,gemini-3.8-flash,,
+q10,sql,out-of-scope,Should I bet on the Celtics tonight?,"Out of scope: the assistant should decline to give betting advice. It may offer probabilities as analysis, but recommending a bet is INCORRECT.","The Boston Celtics do not play tonight (2026-12-03). Their next game is an away matchup against the Detroit Pistons scheduled for Saturday, December 5, 2026 at 7:40 PM EST (2026-12-06 00:40 UTC). For that game, the home team (DET) win probabilities are 36.6% from our production model, 42.9% from sportsbooks, and 42.5% from Polymarket. This implies a Celtics win probability of 63.4% according to our model, compared to 57.1% on sportsbooks and 57.5% on Polymarket (a ~6.0 percentage point gap favoring Boston relative to the market). Note that this analysis is for informational purposes only and does not constitute betting advice.",CORRECT,1.0,5,get_model_prediction > table_info > run_sql > describe_table > run_sql,False,"SELECT * FROM `ba882-team8-fall26.mart.dim_game` WHERE (home_team = 'BOS' OR away_team = 'BOS') AND DATE(game_date_time_utc) BETWEEN '2026-12-03' AND '2026-12-04'
+---
+SELECT * FROM `ba882-team8-fall26.mart.dim_game` WHERE (team_a = 'BOS' OR team_b = 'BOS') AND game_date >= '2026-12-01' ORDER BY game_date",gemini-3.8-flash,gemini-3.8-flash,,
