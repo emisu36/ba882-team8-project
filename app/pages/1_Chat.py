@@ -5,6 +5,9 @@ and can call our model's Cloud Function for upcoming games. For transparency, ea
 shows the tables used, the SQL the agent ran, and any other tool calls.
 """
 import streamlit as st
+from ui import setup_page
+
+setup_page("Chat", show_header=False)
 
 from agent import build_agent
 

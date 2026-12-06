@@ -113,52 +113,49 @@ st.html("""
                 Example Matchup · Team A vs. Team B
             </div>
 
-            <svg viewBox="0 0 400 230" width="100%"
-                 xmlns="http://www.w3.org/2000/svg">
+            
+<div style="position:relative; height:220px; margin:30px 8px 45px 40px;">
 
-                <g stroke="#DCE4EF"
-                   stroke-dasharray="4 4">
-                    <line x1="50" y1="20" x2="390" y2="20"/>
-                    <line x1="50" y1="60" x2="390" y2="60"/>
-                    <line x1="50" y1="100" x2="390" y2="100"/>
-                    <line x1="50" y1="140" x2="390" y2="140"/>
-                    <line x1="50" y1="180" x2="390" y2="180"/>
-                </g>
+    <div style="position:absolute; top:0%; width:100%; border-top:1px dashed #DCE4EF;">
+        <span style="position:absolute; right:100%; margin-right:8px; top:-10px; font-size:12px; color:#64748B;">100%</span>
+    </div>
 
-                <g fill="#64748B"
-                   font-size="12"
-                   text-anchor="end">
-                    <text x="40" y="24">100%</text>
-                    <text x="40" y="64">75%</text>
-                    <text x="40" y="104">50%</text>
-                    <text x="40" y="144">25%</text>
-                    <text x="40" y="184">0%</text>
-                </g>
+    <div style="position:absolute; top:25%; width:100%; border-top:1px dashed #DCE4EF;">
+        <span style="position:absolute; right:100%; margin-right:8px; top:-10px; font-size:12px; color:#64748B;">75%</span>
+    </div>
 
-                <rect x="95" y="84"
-                      width="90" height="96"
-                      rx="6" fill="#2563EB"/>
+    <div style="position:absolute; top:50%; width:100%; border-top:1px dashed #DCE4EF;">
+        <span style="position:absolute; right:100%; margin-right:8px; top:-10px; font-size:12px; color:#64748B;">50%</span>
+    </div>
 
-                <rect x="250" y="76"
-                      width="90" height="104"
-                      rx="6" fill="#F59E0B"/>
+    <div style="position:absolute; top:75%; width:100%; border-top:1px dashed #DCE4EF;">
+        <span style="position:absolute; right:100%; margin-right:8px; top:-10px; font-size:12px; color:#64748B;">25%</span>
+    </div>
 
-                <g fill="#14243C"
-                   font-size="18"
-                   font-weight="700"
-                   text-anchor="middle">
-                    <text x="140" y="72">60.00%</text>
-                    <text x="295" y="64">65.00%</text>
-                </g>
+    <div style="position:absolute; bottom:0; width:100%; border-top:1px dashed #DCE4EF;">
+        <span style="position:absolute; right:100%; margin-right:8px; top:-10px; font-size:12px; color:#64748B;">0%</span>
+    </div>
 
-                <g fill="#475569"
-                   font-size="14"
-                   text-anchor="middle">
-                    <text x="140" y="204">Sportsbooks</text>
-                    <text x="295" y="204">Polymarket</text>
-                </g>
+    <div style="position:absolute; bottom:0; left:12%; width:32%; height:60%; background:#2563EB; border-radius:6px;">
+        <div style="position:absolute; bottom:100%; width:100%; text-align:center; padding-bottom:6px; font-size:20px; font-weight:700; color:#14243C;">
+            60.00%
+        </div>
+        <div style="position:absolute; top:100%; width:100%; text-align:center; padding-top:8px; font-size:13px; color:#475569;">
+            Sportsbooks
+        </div>
+    </div>
 
-            </svg>
+    <div style="position:absolute; bottom:0; left:57%; width:32%; height:65%; background:#F59E0B; border-radius:6px;">
+        <div style="position:absolute; bottom:100%; width:100%; text-align:center; padding-bottom:6px; font-size:20px; font-weight:700; color:#14243C;">
+            65.00%
+        </div>
+        <div style="position:absolute; top:100%; width:100%; text-align:center; padding-top:8px; font-size:13px; color:#475569;">
+            Polymarket
+        </div>
+    </div>
+
+</div>
+
 
             <div class="market-gap">
                 <span>Market probability gap</span>
