@@ -151,7 +151,17 @@ def load_css():
         margin-bottom: 8px;
     }
 
-    </style>
+    
+/* Uppercase sidebar navigation */
+[data-testid="stSidebarNav"] a {
+    text-transform: uppercase !important;
+}
+
+[data-testid="stSidebarNav"] a span {
+    text-transform: uppercase !important;
+}
+
+</style>
     """, unsafe_allow_html=True)
 
 
