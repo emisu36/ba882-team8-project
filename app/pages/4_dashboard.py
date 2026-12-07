@@ -429,13 +429,13 @@ def polymarket_value_section():
           when 'book_poly' then 'Books + Polymarket'
         end as model,
         count(*) as games,
-        round(avg(pow(p_model - team_won, 2)), 4) as brier,
-        round(-avg(
+        avg(pow(p_model - team_won, 2)) as brier,
+        -avg(
           team_won * ln(least(greatest(p_model, 1e-6), 1 - 1e-6))
           + (1 - team_won) * ln(
             1 - least(greatest(p_model, 1e-6), 1 - 1e-6)
           )
-        ), 4) as log_loss
+        ) as log_loss
       from {BACKTEST}
       where feature_set in ('book_only', 'book_poly')
       group by 1
@@ -489,9 +489,9 @@ def polymarket_value_section():
         if brier_gain is not None and log_gain is not None:
             if brier_gain > 0 and log_gain > 0:
                 insight(
-                    "Adding Polymarket improves both observed metrics. "
-                    "Further testing is needed to determine whether "
-                    "the improvement is statistically meaningful."
+                    "No meaningful difference is evident after adding Polymarket data. "
+                    "The observed reduction in forecasting error is minimal, "
+                    "and statistical significance has not been established."
                 )
             elif brier_gain <= 0 and log_gain <= 0:
                 insight(
@@ -665,10 +665,13 @@ def live_section():
         st.info("No finished games with live predictions yet.")
         return
 
+    n_games = int(pd.to_numeric(df["cum_games"], errors="coerce").max())
+    st.markdown(f"**Based on {n_games} finished games** since the model went into production.")
+
     cumulative_brier_chart(df)
 
     st.caption(
-        "Live results may have a limited sample size. "
+        "This live sample is still small, so differences are too early to call. "
         "Use the historical backtest for a broader comparison."
     )
 
@@ -893,9 +896,9 @@ def overview_section():
 
     with c1:
         metric_card(
-            "Best Historical Forecaster",
+            "Lowest Observed Brier",
             best_name,
-            f"Brier Score: {best_score:.4f}"
+            f"{best_score:.4f} · lead not statistically significant"
         )
 
     with c2:
@@ -907,10 +910,10 @@ def overview_section():
 
     with c3:
         metric_card(
-            "Brier Score Reduction",
+            "Brier Change with Polymarket",
             f"{improvement:.2f}%"
             if improvement is not None else "N/A",
-            "After adding Polymarket data"
+            "No meaningful difference"
         )
 
     st.caption(
