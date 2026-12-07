@@ -429,13 +429,13 @@ def polymarket_value_section():
           when 'book_poly' then 'Books + Polymarket'
         end as model,
         count(*) as games,
-        round(avg(pow(p_model - team_won, 2)), 4) as brier,
-        round(-avg(
+        avg(pow(p_model - team_won, 2)) as brier,
+        -avg(
           team_won * ln(least(greatest(p_model, 1e-6), 1 - 1e-6))
           + (1 - team_won) * ln(
             1 - least(greatest(p_model, 1e-6), 1 - 1e-6)
           )
-        ), 4) as log_loss
+        ) as log_loss
       from {BACKTEST}
       where feature_set in ('book_only', 'book_poly')
       group by 1
@@ -489,9 +489,9 @@ def polymarket_value_section():
         if brier_gain is not None and log_gain is not None:
             if brier_gain > 0 and log_gain > 0:
                 insight(
-                    "Adding Polymarket improves both observed metrics. "
-                    "Further testing is needed to determine whether "
-                    "the improvement is statistically meaningful."
+                    "No meaningful difference is evident after adding Polymarket data. "
+                    "The observed reduction in forecasting error is minimal, "
+                    "and statistical significance has not been established."
                 )
             elif brier_gain <= 0 and log_gain <= 0:
                 insight(
