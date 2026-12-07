@@ -665,10 +665,13 @@ def live_section():
         st.info("No finished games with live predictions yet.")
         return
 
+    n_games = int(pd.to_numeric(df["cum_games"], errors="coerce").max())
+    st.markdown(f"**Based on {n_games} finished games** since the model went into production.")
+
     cumulative_brier_chart(df)
 
     st.caption(
-        "Live results may have a limited sample size. "
+        "This live sample is still small, so differences are too early to call. "
         "Use the historical backtest for a broader comparison."
     )
 
@@ -893,9 +896,9 @@ def overview_section():
 
     with c1:
         metric_card(
-            "Best Historical Forecaster",
+            "Lowest Observed Brier",
             best_name,
-            f"Brier Score: {best_score:.4f}"
+            f"{best_score:.4f} · lead not statistically significant"
         )
 
     with c2:
@@ -907,10 +910,10 @@ def overview_section():
 
     with c3:
         metric_card(
-            "Brier Score Reduction",
+            "Brier Change with Polymarket",
             f"{improvement:.2f}%"
             if improvement is not None else "N/A",
-            "After adding Polymarket data"
+            "No meaningful difference"
         )
 
     st.caption(
