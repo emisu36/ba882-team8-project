@@ -90,6 +90,22 @@ biggest gap was NYI-PHI, +1.35. The numbers were right for the day it picked, an
 described above: its prompt said `Today is 2026-12-04`. q11 is in the question set now, with today defined as the
 US Eastern date, so the next round shows whether the fix works.
 
+## Rerun on main, December 7 (`after_date_fix.csv`)
+
+One run of all 16 questions on `main`, after three changes to the agent: today's date is taken in US Eastern on every model call, the rules search is capped at two calls per question, and teams are named by the codes in the data.
+
+| | December 3, after descriptions (3 runs) | December 7, after the agent fixes (1 run) |
+|---|---|---|
+| SQL questions | 1.00 / 1.00 / 1.00 (10 questions) | 1.00 (11 questions, q11 included) |
+| Rules questions | 1.00 / 0.80 / 0.80 | 1.00 |
+| Stops at the 20-step limit | 2 of 45 attempts | 0 of 16 |
+
+- **q11 (today's biggest gap): correct.** Asked on Monday evening, it answered for Monday, December 7: BKN-CHI, +2.23 points, which is the first row of the reference.
+- **r04 (which source decides the winner): correct.** Two searches, then it says the rules do not name a source. On December 3 it searched nine times and ran out of steps in two of three runs.
+- **q10 names the right day** ("tonight, Monday, December 7").
+- All 16 verdicts were checked against the reference and the live tables. None was overruled.
+- This is one run. December 3 showed that a single run can move by 0.15 on its own, so read it as a check that the two fixes work, not as a new score.
+
 ## Run it again
 
 ```
