@@ -56,19 +56,27 @@ The free tier allows **500 requests per month**. The current schedule uses about
 ├── dags/                         # Airflow DAGs
 │   ├── raw_market_snapshots.py   # odds + Polymarket snapshots -> GCS -> raw.market_snapshots
 │   ├── raw_game_scores.py        # daily scores -> GCS -> raw.game_scores
-│   └── dbt_build.py              # runs dbt after each snapshot run (Cosmos)
-├── include/
-│   ├── ingest/                   # API clients used by the DAGs
-│   │   ├── http.py               # shared GET with retry/backoff on HTTP 429
-│   │   ├── odds_api.py           # fetch_odds, fetch_scores
-│   │   └── markets.py            # fetch_polymarket (moneyline markets only)
+│   ├── dbt_build.py              # runs dbt after each snapshot run (Cosmos)
 │   └── dbt/                      # dbt project (see "dbt models" below)
+├── include/
+│   └── ingest/                   # API clients used by the DAGs
+│       ├── http.py               # shared GET with retry/backoff on HTTP 429
+│       ├── odds_api.py           # fetch_odds, fetch_scores
+│       └── markets.py            # fetch_polymarket (moneyline markets only)
+├── app/                          # GenAI layer (see "How to run the agent, the app and the evals")
+│   ├── agent.py, tools.py        # data agent and its five tools
+│   ├── ask.py                    # ask the agent one question from the terminal
+│   ├── Home.py, pages/, ui.py    # Streamlit app: chat, rules, daily briefing, dashboard
+│   ├── run_evals.py              # runs the eval questions and scores the answers
+│   └── evals/                    # questions.json and results/ (CSV per run + summary)
+├── functions/ml-train-model/     # Cloud Function that trains and scores the model
+├── scripts/run_backtest.py       # walk-forward backtest
 ├── tests/dags/                   # pytest DAG checks (imports, tags, retries)
 ├── .github/workflows/ci.yml      # CI: dbt parse + pytest on every PR
 ├── Dockerfile                    # Astro Runtime + separate venv for dbt
 ├── requirements.txt              # Airflow Python dependencies
 ├── .env.example                  # template for local environment variables
-├── docs/  functions/  reporting/  setup/   # placeholders for later phases
+└── docs/  reporting/  setup/     # empty, kept from the course template
 ```
 
 ---
@@ -160,6 +168,59 @@ cd dags/dbt
 ```
 
 To rebuild the incremental models from scratch inside Airflow, set the Airflow Variable `DBT_FULL_REFRESH=true` before the next `dbt_build` run, then set it back to `false`.
+
+---
+
+## How to run the agent, the app and the evals
+
+The GenAI layer lives in `app/`. It reads BigQuery with your own Google login, so no key file is needed. The commands below work in Cloud Shell and on a laptop with the gcloud CLI.
+
+### Setup (once per terminal session)
+
+```bash
+gcloud auth application-default login
+
+python3 -m venv ~/agent-venv && source ~/agent-venv/bin/activate
+pip install -r app/requirements.txt
+
+export GCP_PROJECT=ba882-team8-fall26 GOOGLE_CLOUD_PROJECT=ba882-team8-fall26
+export ML_TRAIN_URL=$(gcloud functions describe ml-train-model --region us-central1 --format='value(serviceConfig.uri)')
+cd app
+```
+
+Cloud Shell's home disk is small. If `pip` stops with "No space left on device", build the environment in `/tmp` instead: `python3 -m venv /tmp/agent-venv`, then `pip install --no-cache-dir -r app/requirements.txt`.
+
+| Variable | Description |
+|---|---|
+| `GCP_PROJECT` | Project the agent queries. Required by `run_evals.py` |
+| `ML_TRAIN_URL` | URL of the `ml-train-model` function, used when the agent is asked for a live forecast |
+| `AGENT_MODEL` | Optional. Gemini model for the agent (default `gemini-3.8-flash`) |
+| `JUDGE_MODEL` | Optional. Gemini model that grades the evals (default `gemini-3.8-flash`) |
+
+### Ask the agent one question
+
+```bash
+python ask.py "Which game today has the biggest gap between Polymarket and the books?"
+```
+
+It prints every tool call, then the answer and the tables it used. The agent reads the table and column descriptions that dbt writes into BigQuery (`persist_docs`), so the mart tables need to have been built from `main`.
+
+### Streamlit app
+
+```bash
+streamlit run Home.py
+```
+
+Four pages: Chat (the data agent), Ask the rules (Polymarket settlement rules with citations), Daily briefing, and Dashboard. In Cloud Shell, start it with `streamlit run Home.py --server.port 8080` and open it through Web Preview.
+
+### Evals
+
+```bash
+python run_evals.py --label my_run              # all 16 questions, about 8 minutes
+python run_evals.py --only sql --label my_run   # the 11 SQL questions only
+```
+
+Questions and reference answers are in `evals/questions.json` (11 SQL, 5 rules). Each run writes `evals/results/<label>.csv` with the answer, the judge's verdict, and the tool calls and SQL of every question. The judge is a second model call, not ground truth: read the PARTIAL and INCORRECT rows yourself. Results so far and what they showed are in [`app/evals/results/README.md`](app/evals/results/README.md).
 
 ---
 
